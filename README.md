@@ -61,3 +61,4 @@ Render's container filesystem resets on every GitHub push, so `db.sqlite3` insid
 - **Option 2 (Paid Render Disk): Persistent SQLite (`SQLITE_DB_PATH`)**
   1. Attach a Render Disk mounted at `/var/data`.
   2. In Render **Environment**, set `SQLITE_DB_PATH=/var/data/db.sqlite3`.
+
