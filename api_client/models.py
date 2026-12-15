@@ -219,6 +219,7 @@ class ApiRequest(models.Model):
     body_form = models.JSONField(default=list, blank=True)
     pre_request_script = models.TextField(blank=True, default="")
     post_response_script = models.TextField(blank=True, default="")
+    last_response = models.JSONField(default=dict, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

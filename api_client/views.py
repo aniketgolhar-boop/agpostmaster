@@ -82,6 +82,7 @@ def _serialize_request(req):
         "body_form": req.body_form or [],
         "pre_request_script": req.pre_request_script or "",
         "post_response_script": req.post_response_script or "",
+        "last_response": req.last_response or {},
         "updated_at": req.updated_at.isoformat(),
     }
 
@@ -557,6 +558,27 @@ def api_request_save(request, workspace_id):
         "pre_request_script": data.get("pre_request_script") or "",
         "post_response_script": data.get("post_response_script") or "",
     }
+
+    raw_last_resp = data.get("last_response")
+    if isinstance(raw_last_resp, dict):
+        fields["last_response"] = {
+            "ok": bool(raw_last_resp.get("ok", True)),
+            "error": str(raw_last_resp.get("error") or ""),
+            "status_code": raw_last_resp.get("status_code"),
+            "status_text": str(raw_last_resp.get("status_text") or ""),
+            "response_time_ms": raw_last_resp.get("response_time_ms"),
+            "response_size_bytes": raw_last_resp.get("response_size_bytes"),
+            "content_type": str(raw_last_resp.get("content_type") or "")[:120],
+            "detected_format": str(raw_last_resp.get("detected_format") or "text")[:20],
+            "response_headers": raw_last_resp.get("response_headers")
+            if isinstance(raw_last_resp.get("response_headers"), dict)
+            else {},
+            "response_body": str(raw_last_resp.get("response_body") or "")[:200000],
+            "pretty_body": str(raw_last_resp.get("pretty_body") or "")[:200000],
+            "script_logs": raw_last_resp.get("script_logs")
+            if isinstance(raw_last_resp.get("script_logs"), list)
+            else [],
+        }
 
     if req_id:
         api_req = get_object_or_404(ApiRequest, id=req_id, workspace=workspace)

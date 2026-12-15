@@ -506,8 +506,37 @@
         document.getElementById("postScriptInput").value =
             state.currentRequest.post_response_script || "";
 
+        const savedResp = state.currentRequest.last_response;
+        if (
+            savedResp &&
+            typeof savedResp === "object" &&
+            ((savedResp.status_code !== undefined && savedResp.status_code !== null) ||
+                savedResp.response_body ||
+                savedResp.error)
+        ) {
+            renderResponse(savedResp);
+        } else {
+            clearResponseViewer();
+        }
+
         updateUrlPreview();
         renderCollections();
+    }
+
+    function clearResponseViewer() {
+        state.lastResponse = null;
+        document.getElementById("responsePlaceholder").classList.remove("hidden");
+        document.getElementById("responseStats").classList.add("hidden");
+        document.getElementById("responseCodeView").classList.add("hidden");
+        document.getElementById("responseCodeView").textContent = "";
+        document.getElementById("responseHtmlFrame").classList.add("hidden");
+        document.getElementById("responseHtmlFrame").srcdoc = "";
+        document.querySelector("#respHeadersTable tbody").innerHTML = "";
+        document.getElementById("respHeadersCount").textContent = "";
+        document.getElementById("respLogsCount").textContent = "";
+        document.getElementById("scriptLogsBox").textContent = "No script output yet.";
+        document.getElementById("envUpdatedBadge").classList.add("hidden");
+        setResponseViewMode("pretty");
     }
 
     function collectEditorPayload() {
@@ -541,6 +570,22 @@
             body_form: readKvTable("bodyForm"),
             pre_request_script: document.getElementById("preScriptInput").value,
             post_response_script: document.getElementById("postScriptInput").value,
+            last_response: state.lastResponse
+                ? {
+                      ok: state.lastResponse.ok !== false,
+                      error: state.lastResponse.error || "",
+                      status_code: state.lastResponse.status_code ?? null,
+                      status_text: state.lastResponse.status_text || "",
+                      response_time_ms: state.lastResponse.response_time_ms ?? null,
+                      response_size_bytes: state.lastResponse.response_size_bytes ?? null,
+                      content_type: state.lastResponse.content_type || "",
+                      detected_format: state.lastResponse.detected_format || "text",
+                      response_headers: state.lastResponse.response_headers || {},
+                      response_body: state.lastResponse.response_body || "",
+                      pretty_body: state.lastResponse.pretty_body || "",
+                      script_logs: state.lastResponse.script_logs || [],
+                  }
+                : null,
             environment_id: state.workspaceData?.active_environment_id || null,
         };
     }
@@ -719,12 +764,8 @@
         const envBadge = document.getElementById("envUpdatedBadge");
         envBadge.classList.toggle("hidden", !(res.env_updates && res.env_updates.length > 0));
 
-        // Auto pick preview for HTML if desired, or pretty
-        if (res.detected_format === "html") {
-            setResponseViewMode("preview");
-        } else {
-            setResponseViewMode("pretty");
-        }
+        // Always select Pretty by default when rendering a response
+        setResponseViewMode("pretty");
     }
 
     function setResponseViewMode(mode) {

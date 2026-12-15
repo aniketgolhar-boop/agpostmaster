@@ -68,5 +68,27 @@ class Command(BaseCommand):
                         interactive=False,
                     )
 
+            if (
+                ("api_client", "0003_apirequest_last_response") not in applied
+                and "api_client_apirequest" in existing_tables
+            ):
+                req_cols = {
+                    col.name
+                    for col in connection.introspection.get_table_description(
+                        cursor, "api_client_apirequest"
+                    )
+                }
+                if "last_response" in req_cols:
+                    self.stdout.write(
+                        "Detected existing last_response column; marking 0003_apirequest_last_response as applied."
+                    )
+                    call_command(
+                        "migrate",
+                        "api_client",
+                        "0003_apirequest_last_response",
+                        fake=True,
+                        interactive=False,
+                    )
+
         call_command("migrate", fake_initial=True, interactive=False)
         self.stdout.write(self.style.SUCCESS("Safe migration completed."))
