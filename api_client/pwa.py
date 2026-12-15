@@ -120,11 +120,11 @@ def _render_agp_icon_png(size):
                 scanlines.extend((255, 255, 255, 255))
                 continue
 
-            # Smooth orange gradient from #ff7a45 to #e04814
+            # Smooth dark purple gradient from #9333ea to #4c1d95
             t = (x + y) / (2.0 * max(1, size - 1))
-            r = int(255 + (224 - 255) * t)
-            g = int(122 + (72 - 122) * t)
-            b = int(69 + (20 - 69) * t)
+            r = int(147 + (76 - 147) * t)
+            g = int(51 + (29 - 51) * t)
+            b = int(234 + (149 - 234) * t)
             scanlines.extend((r, g, b, 255))
 
     ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
@@ -149,8 +149,8 @@ def pwa_manifest_view(request):
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "theme_color": "#ff6c37",
-        "background_color": "#18181b",
+        "theme_color": "#7c3aed",
+        "background_color": "#13111c",
         "icons": [
             {
                 "src": f"/pwa-icon-192.png?v={version}",

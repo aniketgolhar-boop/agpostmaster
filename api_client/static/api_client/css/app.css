@@ -1,40 +1,42 @@
 :root {
-    --bg-base: #18181b;
-    --bg-surface: #202024;
-    --bg-elevated: #28282e;
-    --bg-input: #141417;
-    --bg-hover: rgba(255, 255, 255, 0.05);
-    --bg-code-inline: rgba(255, 255, 255, 0.08);
-    --bg-toolbar: rgba(0, 0, 0, 0.14);
-    --border: #34343c;
-    --text-primary: #f4f4f5;
-    --text-secondary: #a1a1aa;
-    --text-muted: #71717a;
-    --accent: #ff6c37;
-    --accent-hover: #ff551a;
-    --blue: #3b82f6;
+    --bg-base: #13111c;
+    --bg-surface: #1b1826;
+    --bg-elevated: #252136;
+    --bg-input: #0f0d16;
+    --bg-hover: rgba(167, 139, 250, 0.07);
+    --bg-code-inline: rgba(167, 139, 250, 0.12);
+    --bg-toolbar: rgba(10, 8, 18, 0.25);
+    --border: #332d4a;
+    --text-primary: #f5f3ff;
+    --text-secondary: #b4add0;
+    --text-muted: #7e769c;
+    --accent: #8b5cf6;
+    --accent-hover: #7c3aed;
+    --blue: #60a5fa;
     --green: #22c55e;
     --amber: #f59e0b;
     --red: #ef4444;
-    --purple: #a855f7;
-    --auth-bg: radial-gradient(circle at top, #27272d 0%, #141417 70%);
+    --purple: #c084fc;
+    --auth-bg: radial-gradient(circle at top, #2e1f4d 0%, #0f0d16 70%);
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 [data-theme="light"] {
-    --bg-base: #f3f4f6;
+    --bg-base: #f5f3ff;
     --bg-surface: #ffffff;
-    --bg-elevated: #f1f5f9;
-    --bg-input: #f8fafc;
-    --bg-hover: rgba(15, 23, 42, 0.05);
-    --bg-code-inline: rgba(15, 23, 42, 0.07);
-    --bg-toolbar: rgba(15, 23, 42, 0.03);
-    --border: #d4d4d8;
-    --text-primary: #18181b;
-    --text-secondary: #52525b;
-    --text-muted: #71717a;
-    --auth-bg: radial-gradient(circle at top, #fff7ed 0%, #e4e4e7 75%);
+    --bg-elevated: #ede9fe;
+    --bg-input: #faf9ff;
+    --bg-hover: rgba(109, 40, 217, 0.06);
+    --bg-code-inline: rgba(109, 40, 217, 0.09);
+    --bg-toolbar: rgba(109, 40, 217, 0.04);
+    --border: #ddd6fe;
+    --text-primary: #1e1b2e;
+    --text-secondary: #524b6b;
+    --text-muted: #7c7496;
+    --accent: #7c3aed;
+    --accent-hover: #6d28d9;
+    --auth-bg: radial-gradient(circle at top, #ede9fe 0%, #e4e4f0 75%);
 }
 
 * {
@@ -369,9 +371,9 @@ code {
 }
 
 .role-owner {
-    background: rgba(255, 108, 55, 0.16);
-    color: #ffb091;
-    border-color: rgba(255, 108, 55, 0.45);
+    background: rgba(139, 92, 246, 0.18);
+    color: #c4b5fd;
+    border-color: rgba(139, 92, 246, 0.45);
 }
 
 .role-edit {
@@ -596,7 +598,7 @@ code {
 }
 
 .request-item.active {
-    background: rgba(255, 108, 55, 0.14);
+    background: rgba(139, 92, 246, 0.16);
 }
 
 .request-item-name {
@@ -1253,7 +1255,7 @@ code {
 }
 
 /* Light Mode Contrast Overrides */
-[data-theme="light"] .role-owner { color: #c2410c; background: rgba(255, 108, 55, 0.14); }
+[data-theme="light"] .role-owner { color: #6d28d9; background: rgba(124, 58, 237, 0.14); border-color: rgba(124, 58, 237, 0.35); }
 [data-theme="light"] .role-edit { color: #15803d; background: rgba(34, 197, 94, 0.14); }
 [data-theme="light"] .role-view { color: #1d4ed8; background: rgba(59, 130, 246, 0.14); }
 [data-theme="light"] .status-ok { color: #15803d; background: rgba(34, 197, 94, 0.16); }
