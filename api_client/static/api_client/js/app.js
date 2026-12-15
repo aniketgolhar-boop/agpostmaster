@@ -8,7 +8,7 @@
         isOwner: BOOT.isOwner,
         workspaceData: null,
         editingEnvId: null,
-        collapsedFolders: new Set(),
+        expandedFolders: new Set(),
         searchQuery: "",
         currentRequest: defaultRequest(),
         lastResponse: null,
@@ -218,7 +218,7 @@
         const block = document.createElement("div");
         block.className = isSubfolder ? "collection-block subfolder-block" : "collection-block";
 
-        const isCollapsed = !state.searchQuery && state.collapsedFolders.has(col.id);
+        const isCollapsed = !state.searchQuery && !state.expandedFolders.has(col.id);
         const totalReqs = countRequestsRecursive(col);
 
         const header = document.createElement("div");
@@ -232,10 +232,10 @@
             ${state.canEdit ? `<button class="icon-btn" title="Delete Collection">&times;</button>` : ""}
         `;
         header.addEventListener("click", () => {
-            if (state.collapsedFolders.has(col.id)) {
-                state.collapsedFolders.delete(col.id);
+            if (state.expandedFolders.has(col.id)) {
+                state.expandedFolders.delete(col.id);
             } else {
-                state.collapsedFolders.add(col.id);
+                state.expandedFolders.add(col.id);
             }
             renderCollections();
         });

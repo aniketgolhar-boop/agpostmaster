@@ -1,15 +1,52 @@
 {% load static %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}PostClone - API Workspace{% endblock %}</title>
+    <title>{% block title %}AGPostMaster - API Workspace{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="{% static 'api_client/img/agpm-logo.svg' %}">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem("agpm_theme");
+                var theme = (saved === "light" || saved === "dark") ? saved : "dark";
+                document.documentElement.setAttribute("data-theme", theme);
+            } catch (e) { }
+        })();
+    </script>
     <link rel="stylesheet" href="{% static 'api_client/css/app.css' %}">
     {% block extra_head %}{% endblock %}
 </head>
+
 <body class="{% block body_class %}{% endblock %}">
     {% block content %}{% endblock %}
+    <script>
+        (function () {
+            function applyTheme(theme) {
+                document.documentElement.setAttribute("data-theme", theme);
+                try { localStorage.setItem("agpm_theme", theme); } catch (e) { }
+                document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
+                    var isLight = theme === "light";
+                    btn.setAttribute("aria-label", isLight ? "Switch to Dark Mode" : "Switch to Light Mode");
+                    btn.setAttribute("title", isLight ? "Switch to Dark Mode" : "Switch to Light Mode");
+                });
+            }
+            window.toggleAgpmTheme = function () {
+                var current = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+                applyTheme(current === "light" ? "dark" : "light");
+            };
+            document.addEventListener("DOMContentLoaded", function () {
+                var current = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+                applyTheme(current);
+                document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
+                    btn.addEventListener("click", window.toggleAgpmTheme);
+                });
+            });
+        })();
+    </script>
     {% block extra_scripts %}{% endblock %}
 </body>
+
 </html>

@@ -1,17 +1,31 @@
 {% extends "api_client/base.html" %}
+{% load static %}
 
-{% block title %}Create Account - PostClone{% endblock %}
+{% block title %}Create Account - AGPostMaster{% endblock %}
 {% block body_class %}auth-page{% endblock %}
 
 {% block content %}
 <div class="auth-wrapper">
     <div class="auth-card">
         <div class="auth-brand">
-            <span class="brand-logo">P</span>
-            <div>
-                <h1>PostClone</h1>
-                <p>Django API Client &amp; Team Workspaces</p>
+            <img src="{% static 'api_client/img/agpm-logo.svg' %}" alt="AGPM API Logo" class="brand-logo-img">
+            <div style="flex:1;">
+                <h1>AGPostMaster</h1>
+                <p>AGPM API Client &amp; Team Workspaces</p>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm theme-toggle-btn" data-theme-toggle
+                title="Toggle Light / Dark Mode">
+                <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="4" />
+                    <path
+                        d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                </svg>
+                <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+            </button>
         </div>
 
         <h2>Create your account</h2>
@@ -19,12 +33,12 @@
         {% if form.errors %}
         <div class="alert-error">
             {% for field in form %}
-                {% for error in field.errors %}
-                    <div>{{ field.label }}: {{ error }}</div>
-                {% endfor %}
+            {% for error in field.errors %}
+            <div>{{ field.label }}: {{ error }}</div>
+            {% endfor %}
             {% endfor %}
             {% for error in form.non_field_errors %}
-                <div>{{ error }}</div>
+            <div>{{ error }}</div>
             {% endfor %}
         </div>
         {% endif %}

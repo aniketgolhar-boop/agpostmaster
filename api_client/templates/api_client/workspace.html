@@ -1,7 +1,7 @@
 {% extends "api_client/base.html" %}
 {% load static %}
 
-{% block title %}{{ workspace.name }} - PostClone{% endblock %}
+{% block title %}{{ workspace.name }} - AGPostMaster{% endblock %}
 {% block body_class %}app-page{% endblock %}
 
 {% block content %}
@@ -10,8 +10,8 @@
     <header class="topbar">
         <div class="topbar-left">
             <div class="brand-mini">
-                <span class="brand-logo-sm">P</span>
-                <span class="brand-name">PostClone</span>
+                <img src="{% static 'api_client/img/agpm-logo.svg' %}" alt="AGPM Logo" class="brand-logo-sm-img">
+                <span class="brand-name">AGPostMaster</span>
             </div>
 
             <div class="workspace-switcher">
@@ -23,7 +23,8 @@
                     </option>
                     {% endfor %}
                 </select>
-                <button id="btnNewWorkspace" class="btn btn-ghost btn-sm" title="Create New Workspace">+ Workspace</button>
+                <button id="btnNewWorkspace" class="btn btn-ghost btn-sm" title="Create New Workspace">+
+                    Workspace</button>
             </div>
 
             <span id="roleBadge" class="role-badge role-{{ role }}">
@@ -39,10 +40,24 @@
             <div class="env-selector-group" title="Environments are strictly isolated per workspace">
                 <span class="env-label">Env ({{ workspace.name }}):</span>
                 <select id="activeEnvSelect" class="select-dark"></select>
-                <button id="btnManageEnv" class="btn btn-ghost btn-sm" title="Edit Workspace Environment Variables">Edit Env</button>
+                <button id="btnManageEnv" class="btn btn-ghost btn-sm" title="Edit Workspace Environment Variables">Edit
+                    Env</button>
             </div>
 
             <div class="user-menu">
+                <button id="btnThemeToggle" type="button" class="btn btn-ghost btn-sm theme-toggle-btn"
+                    data-theme-toggle title="Toggle Light / Dark Mode">
+                    <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="4" />
+                        <path
+                            d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                    </svg>
+                    <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                    </svg>
+                </button>
                 <span class="user-pill">{{ request.user.username }}</span>
                 <form method="post" action="{% url 'logout' %}" style="display:inline;">
                     {% csrf_token %}
@@ -67,9 +82,11 @@
                 <div class="sidebar-actions">
                     <button id="btnNewCollection" class="btn btn-secondary btn-xs edit-only">+ Collection</button>
                     <button id="btnNewRequest" class="btn btn-primary btn-xs edit-only">+ Request</button>
-                    <button id="btnImportCollection" class="btn btn-secondary btn-xs edit-only" title="Import Hoppscotch or Postman JSON">Import</button>
+                    <button id="btnImportCollection" class="btn btn-secondary btn-xs edit-only"
+                        title="Import Hoppscotch or Postman JSON">Import</button>
                 </div>
-                <input id="collectionSearchInput" type="text" class="text-input sidebar-search" placeholder="Filter requests...">
+                <input id="collectionSearchInput" type="text" class="text-input sidebar-search"
+                    placeholder="Filter requests...">
                 <div id="collectionsTree" class="tree-container"></div>
             </div>
 
@@ -79,7 +96,8 @@
                     <button id="btnCreateEnvSidebar" class="btn btn-primary btn-xs edit-only">+ Environment</button>
                 </div>
                 <div class="isolation-note">
-                    Workspace-isolated environments. Variables and scripts here affect only <strong>{{ workspace.name }}</strong>.
+                    Workspace-isolated environments. Variables and scripts here affect only <strong>{{ workspace.name
+                        }}</strong>.
                 </div>
                 <div id="environmentsList" class="env-list"></div>
             </div>
@@ -97,7 +115,8 @@
         <main class="main-pane">
             <!-- Request Meta Bar -->
             <div class="request-meta-bar">
-                <input id="reqName" type="text" class="req-name-input" placeholder="Request name" value="Untitled Request">
+                <input id="reqName" type="text" class="req-name-input" placeholder="Request name"
+                    value="Untitled Request">
                 <select id="reqCollectionSelect" class="select-dark select-sm">
                     <option value="">No Collection</option>
                 </select>
@@ -115,177 +134,214 @@
                     <option value="HEAD">HEAD</option>
                     <option value="OPTIONS">OPTIONS</option>
                 </select>
-                <input id="reqUrl" type="text" class="url-input" placeholder="Enter URL or use {{base_url}}/endpoint" value="{{base_url}}">
+                <input id="reqUrl" type="text" class="url-input" placeholder="Enter URL or use {{base_url}}/endpoint"
+                    value="{{base_url}}">
                 <button id="btnSendRequest" class="btn btn-send">Send</button>
             </div>
             <div id="urlPreviewLine" class="url-preview-line">
                 Resolved preview: <span id="urlResolvedPreview">-</span>
             </div>
 
-            <!-- Request Config Tabs -->
-            <div class="pane-section request-editor">
-                <div class="tabs-bar">
-                    <button class="tab-btn active" data-req-tab="params">Params <span id="paramsCount" class="tab-count"></span></button>
-                    <button class="tab-btn" data-req-tab="auth">Authorization</button>
-                    <button class="tab-btn" data-req-tab="headers">Headers <span id="headersCount" class="tab-count"></span></button>
-                    <button class="tab-btn" data-req-tab="body">Body</button>
-                    <button class="tab-btn" data-req-tab="prerequest">Pre-request Script</button>
-                    <button class="tab-btn" data-req-tab="postresponse">Post-response Script</button>
-                </div>
-
-                <div class="tab-panels">
-                    <!-- Params -->
-                    <div id="req-tab-params" class="tab-panel active">
-                        <div class="kv-header">
-                            <span>Query Parameters</span>
-                            <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('params')">+ Add Param</button>
-                        </div>
-                        <div id="paramsTable" class="kv-table"></div>
+            <!-- Split 50% / 50% Request & Response Columns -->
+            <div class="split-workspace">
+                <!-- Request Config Tabs -->
+                <div class="pane-section request-editor">
+                    <div class="tabs-bar">
+                        <button class="tab-btn active" data-req-tab="params">Params <span id="paramsCount"
+                                class="tab-count"></span></button>
+                        <button class="tab-btn" data-req-tab="auth">Authorization</button>
+                        <button class="tab-btn" data-req-tab="headers">Headers <span id="headersCount"
+                                class="tab-count"></span></button>
+                        <button class="tab-btn" data-req-tab="body">Body</button>
+                        <button class="tab-btn" data-req-tab="prerequest">Pre-request Script</button>
+                        <button class="tab-btn" data-req-tab="postresponse">Post-response Script</button>
                     </div>
 
-                    <!-- Auth -->
-                    <div id="req-tab-auth" class="tab-panel">
-                        <div class="auth-config-row">
-                            <label for="authTypeSelect">Auth Type</label>
-                            <select id="authTypeSelect" class="select-dark">
-                                <option value="none">No Auth</option>
-                                <option value="bearer">Bearer Token</option>
-                                <option value="basic">Basic Auth</option>
-                            </select>
-                        </div>
-                        <div id="authNoneBox" class="auth-box">
-                            <p class="muted-text">This request does not use any authorization header.</p>
-                        </div>
-                        <div id="authBearerBox" class="auth-box hidden">
-                            <label for="bearerTokenInput">Token (supports <code>&#123;&#123;auth_token&#125;&#125;</code>)</label>
-                            <div class="inline-field">
-                                <input id="bearerTokenInput" type="text" class="text-input" placeholder="{{auth_token}}">
-                                <button id="btnUseEnvToken" type="button" class="btn btn-secondary btn-sm">Use &#123;&#123;auth_token&#125;&#125;</button>
-                            </div>
-                        </div>
-                        <div id="authBasicBox" class="auth-box hidden">
-                            <div class="grid-2">
-                                <div>
-                                    <label for="basicUserInput">Username</label>
-                                    <input id="basicUserInput" type="text" class="text-input" placeholder="Username">
-                                </div>
-                                <div>
-                                    <label for="basicPassInput">Password</label>
-                                    <input id="basicPassInput" type="password" class="text-input" placeholder="Password">
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Headers -->
-                    <div id="req-tab-headers" class="tab-panel">
-                        <div class="kv-header">
-                            <span>HTTP Headers</span>
-                            <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('headers')">+ Add Header</button>
-                        </div>
-                        <div id="headersTable" class="kv-table"></div>
-                    </div>
-
-                    <!-- Body -->
-                    <div id="req-tab-body" class="tab-panel">
-                        <div class="body-type-bar">
-                            <label><input type="radio" name="bodyType" value="none" checked> none</label>
-                            <label><input type="radio" name="bodyType" value="raw"> raw</label>
-                            <label><input type="radio" name="bodyType" value="urlencoded"> x-www-form-urlencoded</label>
-                            <label><input type="radio" name="bodyType" value="formdata"> form-data</label>
-                            <select id="bodyRawFormat" class="select-dark select-xs hidden">
-                                <option value="json">JSON</option>
-                                <option value="html">HTML</option>
-                                <option value="xml">XML</option>
-                                <option value="text">Text</option>
-                            </select>
-                            <button id="btnFormatJsonBody" type="button" class="btn btn-ghost btn-xs hidden">Beautify JSON</button>
-                        </div>
-                        <div id="bodyNoneBox" class="muted-text">This request does not have a body.</div>
-                        <div id="bodyRawBox" class="hidden">
-                            <textarea id="bodyRawInput" class="code-editor" rows="8" placeholder='{"key": "value"}'></textarea>
-                        </div>
-                        <div id="bodyFormBox" class="hidden">
+                    <div class="tab-panels">
+                        <!-- Params -->
+                        <div id="req-tab-params" class="tab-panel active">
                             <div class="kv-header">
-                                <span>Form Fields</span>
-                                <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('bodyForm')">+ Add Field</button>
+                                <span>Query Parameters</span>
+                                <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('params')">+ Add
+                                    Param</button>
                             </div>
-                            <div id="bodyFormTable" class="kv-table"></div>
+                            <div id="paramsTable" class="kv-table"></div>
                         </div>
-                    </div>
 
-                    <!-- Pre-request Script -->
-                    <div id="req-tab-prerequest" class="tab-panel">
-                        <div class="script-toolbar">
-                            <span class="muted-text">Runs before request. Scoped only to <strong>{{ workspace.name }}</strong> environment.</span>
-                            <div class="snippet-btns">
-                                <button type="button" class="btn btn-ghost btn-xs" onclick="insertSnippet('pre', 'get_base')">+ Get base_url</button>
-                                <button type="button" class="btn btn-ghost btn-xs" onclick="insertSnippet('pre', 'set_var')">+ Set env var</button>
-                                <button type="button" class="btn btn-ghost btn-xs" onclick="insertSnippet('pre', 'add_header')">+ Dynamic Header</button>
+                        <!-- Auth -->
+                        <div id="req-tab-auth" class="tab-panel">
+                            <div class="auth-config-row">
+                                <label for="authTypeSelect">Auth Type</label>
+                                <select id="authTypeSelect" class="select-dark">
+                                    <option value="none">No Auth</option>
+                                    <option value="bearer">Bearer Token</option>
+                                    <option value="basic">Basic Auth</option>
+                                </select>
+                            </div>
+                            <div id="authNoneBox" class="auth-box">
+                                <p class="muted-text">This request does not use any authorization header.</p>
+                            </div>
+                            <div id="authBearerBox" class="auth-box hidden">
+                                <label for="bearerTokenInput">Token (supports
+                                    <code>&#123;&#123;auth_token&#125;&#125;</code>)</label>
+                                <div class="inline-field">
+                                    <input id="bearerTokenInput" type="text" class="text-input"
+                                        placeholder="{{auth_token}}">
+                                    <button id="btnUseEnvToken" type="button" class="btn btn-secondary btn-sm">Use
+                                        &#123;&#123;auth_token&#125;&#125;</button>
+                                </div>
+                            </div>
+                            <div id="authBasicBox" class="auth-box hidden">
+                                <div class="grid-2">
+                                    <div>
+                                        <label for="basicUserInput">Username</label>
+                                        <input id="basicUserInput" type="text" class="text-input"
+                                            placeholder="Username">
+                                    </div>
+                                    <div>
+                                        <label for="basicPassInput">Password</label>
+                                        <input id="basicPassInput" type="password" class="text-input"
+                                            placeholder="Password">
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <textarea id="preScriptInput" class="code-editor" rows="8" placeholder='// Python or Postman JS syntax&#10;// pm.environment.get("base_url")&#10;// pm.environment.set("timestamp", str(int(time.time())))'></textarea>
-                    </div>
 
-                    <!-- Post-response Script -->
-                    <div id="req-tab-postresponse" class="tab-panel">
-                        <div class="script-toolbar">
-                            <span class="muted-text">Runs after response. Save <code>auth_token</code> dynamically into this workspace's environment.</span>
-                            <div class="snippet-btns">
-                                <button type="button" class="btn btn-ghost btn-xs" onclick="insertSnippet('post', 'save_token')">+ Save auth_token</button>
-                                <button type="button" class="btn btn-ghost btn-xs" onclick="insertSnippet('post', 'test_200')">+ Assert 200 OK</button>
+                        <!-- Headers -->
+                        <div id="req-tab-headers" class="tab-panel">
+                            <div class="kv-header">
+                                <span>HTTP Headers</span>
+                                <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('headers')">+ Add
+                                    Header</button>
+                            </div>
+                            <div id="headersTable" class="kv-table"></div>
+                        </div>
+
+                        <!-- Body -->
+                        <div id="req-tab-body" class="tab-panel">
+                            <div class="body-type-bar">
+                                <label><input type="radio" name="bodyType" value="none" checked> none</label>
+                                <label><input type="radio" name="bodyType" value="raw"> raw</label>
+                                <label><input type="radio" name="bodyType" value="urlencoded">
+                                    x-www-form-urlencoded</label>
+                                <label><input type="radio" name="bodyType" value="formdata"> form-data</label>
+                                <select id="bodyRawFormat" class="select-dark select-xs hidden">
+                                    <option value="json">JSON</option>
+                                    <option value="html">HTML</option>
+                                    <option value="xml">XML</option>
+                                    <option value="text">Text</option>
+                                </select>
+                                <button id="btnFormatJsonBody" type="button"
+                                    class="btn btn-ghost btn-xs hidden">Beautify JSON</button>
+                            </div>
+                            <div id="bodyNoneBox" class="muted-text">This request does not have a body.</div>
+                            <div id="bodyRawBox" class="hidden">
+                                <textarea id="bodyRawInput" class="code-editor" rows="8"
+                                    placeholder='{"key": "value"}'></textarea>
+                            </div>
+                            <div id="bodyFormBox" class="hidden">
+                                <div class="kv-header">
+                                    <span>Form Fields</span>
+                                    <button class="btn btn-ghost btn-xs edit-only" onclick="addKvRow('bodyForm')">+ Add
+                                        Field</button>
+                                </div>
+                                <div id="bodyFormTable" class="kv-table"></div>
                             </div>
                         </div>
-                        <textarea id="postScriptInput" class="code-editor" rows="8" placeholder='// Extract token from JSON and store in workspace environment&#10;const data = pm.response.json();&#10;if (data && data.token) {&#10;    pm.environment.set("auth_token", data.token);&#10;}'></textarea>
+
+                        <!-- Pre-request Script -->
+                        <div id="req-tab-prerequest" class="tab-panel">
+                            <div class="script-toolbar">
+                                <span class="muted-text">Runs before request. Scoped only to <strong>{{ workspace.name
+                                        }}</strong> environment.</span>
+                                <div class="snippet-btns">
+                                    <button type="button" class="btn btn-ghost btn-xs"
+                                        onclick="insertSnippet('pre', 'get_base')">+ Get base_url</button>
+                                    <button type="button" class="btn btn-ghost btn-xs"
+                                        onclick="insertSnippet('pre', 'set_var')">+ Set env var</button>
+                                    <button type="button" class="btn btn-ghost btn-xs"
+                                        onclick="insertSnippet('pre', 'add_header')">+ Dynamic Header</button>
+                                </div>
+                            </div>
+                            <textarea id="preScriptInput" class="code-editor" rows="8"
+                                placeholder='// Python or Postman JS syntax&#10;// pm.environment.get("base_url")&#10;// pm.environment.set("timestamp", str(int(time.time())))'></textarea>
+                        </div>
+
+                        <!-- Post-response Script -->
+                        <div id="req-tab-postresponse" class="tab-panel">
+                            <div class="script-toolbar">
+                                <span class="muted-text">Runs after response. Save <code>auth_token</code> dynamically
+                                    into this workspace's environment.</span>
+                                <div class="snippet-btns">
+                                    <button type="button" class="btn btn-ghost btn-xs"
+                                        onclick="insertSnippet('post', 'save_token')">+ Save auth_token</button>
+                                    <button type="button" class="btn btn-ghost btn-xs"
+                                        onclick="insertSnippet('post', 'test_200')">+ Assert 200 OK</button>
+                                </div>
+                            </div>
+                            <textarea id="postScriptInput" class="code-editor" rows="8"
+                                placeholder='// Extract token from JSON and store in workspace environment&#10;const data = pm.response.json();&#10;if (data && data.token) {&#10;    pm.environment.set("auth_token", data.token);&#10;}'></textarea>
+                        </div>
                     </div>
                 </div>
-            </div>
 
-            <!-- Response Pane -->
-            <div class="pane-section response-viewer">
-                <div class="response-header">
-                    <div class="tabs-bar response-tabs">
-                        <button class="tab-btn active" data-resp-tab="body">Response Body</button>
-                        <button class="tab-btn" data-resp-tab="headers">Headers <span id="respHeadersCount" class="tab-count"></span></button>
-                        <button class="tab-btn" data-resp-tab="console">Script Logs <span id="respLogsCount" class="tab-count"></span></button>
-                    </div>
-
-                    <div id="responseStats" class="response-stats hidden">
-                        <span id="statStatus" class="stat-pill"></span>
-                        <span id="statTime" class="stat-meta"></span>
-                        <span id="statSize" class="stat-meta"></span>
-                        <span id="statFormat" class="stat-meta"></span>
-                    </div>
-                </div>
-
-                <div class="response-body-toolbar" id="responseBodyToolbar">
-                    <div class="btn-group">
-                        <button class="btn btn-xs btn-secondary resp-mode-btn active" data-resp-mode="pretty">Pretty</button>
-                        <button class="btn btn-xs btn-ghost resp-mode-btn" data-resp-mode="raw">Raw</button>
-                        <button class="btn btn-xs btn-ghost resp-mode-btn" data-resp-mode="preview">HTML Preview</button>
-                    </div>
-                    <div class="resp-toolbar-right">
-                        <span id="envUpdatedBadge" class="env-updated-badge hidden">Workspace Env Updated</span>
-                        <button id="btnCopyResponse" class="btn btn-ghost btn-xs">Copy</button>
-                    </div>
-                </div>
-
-                <div class="response-panels">
-                    <div id="resp-tab-body" class="tab-panel active">
-                        <div id="responsePlaceholder" class="empty-state">
-                            Click <strong>Send</strong> to execute the HTTP/HTTPS request and inspect JSON, HTML, headers, and script logs.
+                <!-- Response Pane -->
+                <div class="pane-section response-viewer">
+                    <div class="response-header">
+                        <div class="tabs-bar response-tabs">
+                            <button class="tab-btn active" data-resp-tab="body">Response Body</button>
+                            <button class="tab-btn" data-resp-tab="headers">Headers <span id="respHeadersCount"
+                                    class="tab-count"></span></button>
+                            <button class="tab-btn" data-resp-tab="console">Script Logs <span id="respLogsCount"
+                                    class="tab-count"></span></button>
                         </div>
-                        <pre id="responseCodeView" class="response-code hidden"></pre>
-                        <iframe id="responseHtmlFrame" class="response-iframe hidden" sandbox="allow-same-origin"></iframe>
+
+                        <div id="responseStats" class="response-stats hidden">
+                            <span id="statStatus" class="stat-pill"></span>
+                            <span id="statTime" class="stat-meta"></span>
+                            <span id="statSize" class="stat-meta"></span>
+                            <span id="statFormat" class="stat-meta"></span>
+                        </div>
                     </div>
-                    <div id="resp-tab-headers" class="tab-panel">
-                        <table class="data-table" id="respHeadersTable">
-                            <thead><tr><th>Header</th><th>Value</th></tr></thead>
-                            <tbody></tbody>
-                        </table>
+
+                    <div class="response-body-toolbar" id="responseBodyToolbar">
+                        <div class="btn-group">
+                            <button class="btn btn-xs btn-secondary resp-mode-btn active"
+                                data-resp-mode="pretty">Pretty</button>
+                            <button class="btn btn-xs btn-ghost resp-mode-btn" data-resp-mode="raw">Raw</button>
+                            <button class="btn btn-xs btn-ghost resp-mode-btn" data-resp-mode="preview">HTML
+                                Preview</button>
+                        </div>
+                        <div class="resp-toolbar-right">
+                            <span id="envUpdatedBadge" class="env-updated-badge hidden">Workspace Env Updated</span>
+                            <button id="btnCopyResponse" class="btn btn-ghost btn-xs">Copy</button>
+                        </div>
                     </div>
-                    <div id="resp-tab-console" class="tab-panel">
-                        <div id="scriptLogsBox" class="logs-box">No script output yet.</div>
+
+                    <div class="response-panels">
+                        <div id="resp-tab-body" class="tab-panel active">
+                            <div id="responsePlaceholder" class="empty-state">
+                                Click <strong>Send</strong> to execute the HTTP/HTTPS request and inspect JSON, HTML,
+                                headers, and script logs.
+                            </div>
+                            <pre id="responseCodeView" class="response-code hidden"></pre>
+                            <iframe id="responseHtmlFrame" class="response-iframe hidden"
+                                sandbox="allow-same-origin"></iframe>
+                        </div>
+                        <div id="resp-tab-headers" class="tab-panel">
+                            <table class="data-table" id="respHeadersTable">
+                                <thead>
+                                    <tr>
+                                        <th>Header</th>
+                                        <th>Value</th>
+                                    </tr>
+                                </thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                        <div id="resp-tab-console" class="tab-panel">
+                            <div id="scriptLogsBox" class="logs-box">No script output yet.</div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -304,8 +360,10 @@
             <label>Workspace Name</label>
             <input id="newWorkspaceName" type="text" class="text-input" placeholder="e.g. Payments Microservice">
             <label style="margin-top:10px;display:block;">Description (optional)</label>
-            <input id="newWorkspaceDesc" type="text" class="text-input" placeholder="Team API workspace with its own isolated environment">
-            <p class="muted-text" style="margin-top:10px;">Each workspace gets its own isolated environment variables (<code>base_url</code>, <code>auth_token</code>) and scripts.</p>
+            <input id="newWorkspaceDesc" type="text" class="text-input"
+                placeholder="Team API workspace with its own isolated environment">
+            <p class="muted-text" style="margin-top:10px;">Each workspace gets its own isolated environment variables
+                (<code>base_url</code>, <code>auth_token</code>) and scripts.</p>
         </div>
         <div class="modal-footer">
             <button class="btn btn-ghost" data-close-modal="modalCreateWorkspace">Cancel</button>
@@ -324,7 +382,8 @@
         <div class="modal-body">
             {% if is_owner %}
             <div class="share-invite-row">
-                <input id="shareUserInput" type="text" class="text-input" placeholder="Username or email of registered user">
+                <input id="shareUserInput" type="text" class="text-input"
+                    placeholder="Username or email of registered user">
                 <select id="shareRoleSelect" class="select-dark">
                     <option value="edit">Edit (can edit requests &amp; env)</option>
                     <option value="view">View (read-only)</option>
@@ -371,7 +430,8 @@
                 <button id="btnAddEnvVarRow" class="btn btn-secondary btn-sm edit-only">+ Variable</button>
             </div>
             <div class="isolation-note">
-                Variables defined here (such as <code>base_url</code> and <code>auth_token</code>) are valid <strong>only inside {{ workspace.name }}</strong>.
+                Variables defined here (such as <code>base_url</code> and <code>auth_token</code>) are valid
+                <strong>only inside {{ workspace.name }}</strong>.
             </div>
             <table class="data-table" id="envVarsTable">
                 <thead>
@@ -422,12 +482,17 @@
         </div>
         <div class="modal-body">
             <p class="muted-text" style="margin-top:0;">
-                Supports <strong>Hoppscotch</strong> exports (e.g. <code>collections.json</code> with <code>folders</code>, <code>&lt;&lt;base_url&gt;&gt;</code>, <code>testScript</code>) and <strong>Postman v2.0 / v2.1</strong> collections. Imported into <strong>{{ workspace.name }}</strong> only.
+                Supports <strong>Hoppscotch</strong> exports (e.g. <code>collections.json</code> with
+                <code>folders</code>, <code>&lt;&lt;base_url&gt;&gt;</code>, <code>testScript</code>) and
+                <strong>Postman v2.0 / v2.1</strong> collections. Imported into <strong>{{ workspace.name }}</strong>
+                only.
             </p>
             <label>Choose JSON File</label>
-            <input id="importFileInput" type="file" accept=".json,application/json" class="text-input" style="margin-bottom:12px;">
+            <input id="importFileInput" type="file" accept=".json,application/json" class="text-input"
+                style="margin-bottom:12px;">
             <label>Or Paste Raw Collection JSON</label>
-            <textarea id="importRawJsonInput" class="code-editor" rows="8" placeholder='[{"name": "My API", "folders": [], "requests": []}]'></textarea>
+            <textarea id="importRawJsonInput" class="code-editor" rows="8"
+                placeholder='[{"name": "My API", "folders": [], "requests": []}]'></textarea>
             <div id="importFeedback" class="feedback-msg hidden"></div>
         </div>
         <div class="modal-footer">

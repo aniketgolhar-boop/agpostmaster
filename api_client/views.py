@@ -157,6 +157,20 @@ def logout_view(request):
     return redirect("login")
 
 
+@require_POST
+def api_logout(request):
+    """JSON API endpoint to log out the current authenticated session."""
+    was_authenticated = request.user.is_authenticated
+    logout(request)
+    return JsonResponse(
+        {
+            "ok": True,
+            "was_authenticated": was_authenticated,
+            "message": "Logged out successfully.",
+        }
+    )
+
+
 @login_required
 def home_view(request):
     ws = ensure_default_workspace(request.user)

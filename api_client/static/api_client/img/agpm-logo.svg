@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="agpmGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff7a45"/>
+      <stop offset="100%" stop-color="#e04814"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#agpmGrad)"/>
+  <!-- API braces -->
+  <path d="M16 18c-3 0-4 1.5-4 4v5.5c0 2-1 3.5-3 4.5 2 1 3 2.5 3 4.5V42c0 2.5 1 4 4 4" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <path d="M48 18c3 0 4 1.5 4 4v5.5c0 2 1 3.5 3 4.5-2 1-3 2.5-3 4.5V42c0 2.5-1 4-4 4" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <!-- AGP Monogram -->
+  <text x="32" y="34.5" text-anchor="middle" fill="#ffffff" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="15.5" font-weight="800" letter-spacing="0.6">AGP</text>
+  <!-- API signal underline -->
+  <path d="M21 43h22" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
+  <circle cx="21" cy="43" r="2" fill="#ffffff"/>
+  <circle cx="43" cy="43" r="2" fill="#ffffff"/>
+</svg>

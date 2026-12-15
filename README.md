@@ -1,4 +1,4 @@
-# PostClone — Postman Clone in Python & Django
+# AGPostMaster — API Workspace in Python & Django
 
 A full-featured Postman clone built with Python & Django supporting user authentication, collaborative team workspaces with `edit` / `view` permissions, HTTP/HTTPS requests, JSON/HTML response rendering, workspace-isolated environments (`base_url`, `auth_token`), and dynamic Pre-request / Post-response scripts.
 
