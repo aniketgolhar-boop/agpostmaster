@@ -38,11 +38,35 @@ def _get_local_ipv4_addresses():
 
 
 _PORT = os.environ.get("DJANGO_PORT", "8000")
-CSRF_TRUSTED_ORIGINS = [
-    f"http://{host}:{_PORT}" for host in _get_local_ipv4_addresses()
-] + [
-    f"http://{host}" for host in _get_local_ipv4_addresses()
-]
+CSRF_TRUSTED_ORIGINS = (
+    [f"http://{host}:{_PORT}" for host in _get_local_ipv4_addresses()]
+    + [f"http://{host}" for host in _get_local_ipv4_addresses()]
+    + [
+        "https://*.onrender.com",
+        "http://*.onrender.com",
+    ]
+)
+
+_render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+if _render_host:
+    CSRF_TRUSTED_ORIGINS.append(f"https://{_render_host}")
+    CSRF_TRUSTED_ORIGINS.append(f"http://{_render_host}")
+
+_render_url = os.environ.get("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+if _render_url:
+    CSRF_TRUSTED_ORIGINS.append(_render_url)
+
+_extra_csrf = os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "")
+for _origin in _extra_csrf.split(","):
+    _origin = _origin.strip().rstrip("/")
+    if _origin:
+        CSRF_TRUSTED_ORIGINS.append(_origin)
+
+CSRF_TRUSTED_ORIGINS = sorted(set(CSRF_TRUSTED_ORIGINS))
+
+# Trust Render / reverse-proxy HTTPS headers so Origin checks match https://
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = True
 
 CSRF_COOKIE_SECURE = False
 SESSION_COOKIE_SECURE = False
