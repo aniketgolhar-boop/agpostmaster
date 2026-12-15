@@ -171,7 +171,7 @@ def _normalize_url(url, params, env_dict):
 
 def _detect_response_format(content_type, body_text):
     ct = (content_type or "").lower()
-    stripped = (body_text or "").lstrip()
+    stripped = (body_text or "").lstrip("\ufeff \t\r\n")
 
     if "json" in ct:
         return "json"
@@ -191,14 +191,49 @@ def _detect_response_format(content_type, body_text):
     return "text"
 
 
+def _pretty_markup(text):
+    """Add readable indentation to single-line HTML/XML responses."""
+    s = (text or "").lstrip("\ufeff").strip()
+    if not s or "\n" in s:
+        return s
+    tokens = re.split(r"(?=<)|(?<=>)", s)
+    lines = []
+    indent = 0
+    void_tags = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+    for tok in tokens:
+        part = tok.strip()
+        if not part:
+            continue
+        if part.startswith("</"):
+            indent = max(0, indent - 1)
+            lines.append(("  " * indent) + part)
+        elif part.startswith("<!") or part.startswith("<?"):
+            lines.append(("  " * indent) + part)
+        elif part.startswith("<") and part.endswith(">"):
+            tag_match = re.match(r"<\s*([A-Za-z0-9:-]+)", part)
+            tag_name = tag_match.group(1).lower() if tag_match else ""
+            lines.append(("  " * indent) + part)
+            if not part.endswith("/>") and tag_name not in void_tags:
+                indent += 1
+        else:
+            lines.append(("  " * indent) + part)
+    return "\n".join(lines)
+
+
 def _format_pretty_body(body_text, detected_format):
-    if detected_format == "json" and body_text:
+    cleaned = (body_text or "").lstrip("\ufeff")
+    if detected_format == "json" and cleaned:
         try:
-            parsed = json.loads(body_text)
+            parsed = json.loads(cleaned)
             return json.dumps(parsed, indent=2, ensure_ascii=False)
         except Exception:
-            return body_text
-    return body_text
+            return cleaned
+    if detected_format in ("html", "xml") and cleaned:
+        return _pretty_markup(cleaned)
+    return cleaned
 
 
 def _status_reason(status_code):

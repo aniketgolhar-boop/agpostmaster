@@ -634,21 +634,34 @@
     }
 
     function highlightJson(jsonStr) {
-        const escaped = escapeHtml(jsonStr);
-        return escaped.replace(
-            /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+        return String(jsonStr || "").replace(
+            /("(?:\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?|[&<>])/g,
             function (match) {
+                if (match === "&") return "&amp;";
+                if (match === "<") return "&lt;";
+                if (match === ">") return "&gt;";
                 let cls = "json-number";
-                if (/^"/.test(match)) {
-                    cls = /:$/.test(match) ? "json-key" : "json-string";
-                } else if (/true|false/.test(match)) {
+                if (match.startsWith('"')) {
+                    cls = /:\s*$/.test(match) ? "json-key" : "json-string";
+                } else if (match === "true" || match === "false") {
                     cls = "json-boolean";
-                } else if (/null/.test(match)) {
+                } else if (match === "null") {
                     cls = "json-null";
                 }
-                return `<span class="${cls}">${match}</span>`;
+                return `<span class="${cls}">${escapeHtml(match)}</span>`;
             }
         );
+    }
+
+    function formatPrettyJsonClient(rawText) {
+        const cleaned = String(rawText || "").replace(/^\uFEFF/, "").trim();
+        if (!cleaned) return null;
+        if (!cleaned.startsWith("{") && !cleaned.startsWith("[")) return null;
+        try {
+            return JSON.stringify(JSON.parse(cleaned), null, 2);
+        } catch {
+            return null;
+        }
     }
 
     function renderResponse(res) {
@@ -746,10 +759,14 @@
         } else {
             iframe.classList.add("hidden");
             codeView.classList.remove("hidden");
-            if (res.detected_format === "json") {
-                codeView.innerHTML = highlightJson(res.pretty_body || res.response_body || "");
+            const rawCandidate = res.pretty_body || res.response_body || "";
+            const prettyJson = formatPrettyJsonClient(rawCandidate);
+            if (prettyJson !== null) {
+                codeView.innerHTML = highlightJson(prettyJson);
+            } else if (res.detected_format === "json") {
+                codeView.innerHTML = highlightJson(rawCandidate);
             } else {
-                codeView.textContent = res.pretty_body || res.response_body || "";
+                codeView.textContent = rawCandidate;
             }
         }
     }
@@ -1113,9 +1130,15 @@
 
         // Response mode buttons
         document.querySelectorAll(".resp-mode-btn").forEach((btn) => {
-            btn.addEventListener("click", () =>
-                setResponseViewMode(btn.dataset.respMode)
-            );
+            btn.addEventListener("click", () => {
+                document.querySelectorAll("[data-resp-tab]").forEach((b) =>
+                    b.classList.toggle("active", b.dataset.respTab === "body")
+                );
+                document.querySelectorAll(".response-panels .tab-panel").forEach((p) =>
+                    p.classList.toggle("active", p.id === "resp-tab-body")
+                );
+                setResponseViewMode(btn.dataset.respMode);
+            });
         });
 
         // Modal close buttons
