@@ -1446,11 +1446,11 @@
                     window._agpmInstallPrompt.prompt();
                     const choice = await window._agpmInstallPrompt.userChoice;
                     if (choice && choice.outcome === "accepted") {
-                        showToast("Installing AGPostMAster app...");
+                        showToast("Installing AGPostmaster app...");
                     }
                     window._agpmInstallPrompt = null;
                 } else {
-                    showToast("Use your browser menu -> 'Install AGPostMAster' / 'Add to Home Screen'.");
+                    showToast("Use your browser menu -> 'Install AGPostmaster' / 'Add to Home Screen'.");
                 }
             });
         }

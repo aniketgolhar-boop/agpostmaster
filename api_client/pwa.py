@@ -142,8 +142,8 @@ def pwa_manifest_view(request):
     version = getattr(settings, "APP_VERSION", "1.0.0")
     manifest = {
         "id": "/?source=pwa",
-        "name": "AGPostMAster",
-        "short_name": "AGPostMAster",
+        "name": "AGPostmaster",
+        "short_name": "AGP",
         "description": "AGPM API Client & Team Workspaces with local & remote API testing.",
         "start_url": "/",
         "scope": "/",

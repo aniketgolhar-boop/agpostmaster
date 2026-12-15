@@ -1,7 +1,7 @@
 {% extends "api_client/base.html" %}
 {% load static %}
 
-{% block title %}{{ workspace.name }} - AGPostMaster{% endblock %}
+{% block title %}{{ workspace.name }} - AGPostmaster{% endblock %}
 {% block body_class %}app-page{% endblock %}
 
 {% block content %}
@@ -11,7 +11,7 @@
         <div class="topbar-left">
             <div class="brand-mini">
                 <img src="{% static 'api_client/img/agpm-logo.svg' %}" alt="AGPM Logo" class="brand-logo-sm-img">
-                <span class="brand-name">AGPostMaster</span>
+                <span class="brand-name">AGPostmaster</span>
             </div>
 
             <div class="workspace-switcher">
@@ -46,7 +46,7 @@
 
             <div class="user-menu">
                 <button id="btnInstallPwa" type="button" class="btn btn-secondary btn-sm" data-pwa-install
-                    title="Install AGPostMAster as a desktop/mobile app">Install App</button>
+                    title="Install AGP as a desktop/mobile app">Install App</button>
                 <span class="version-pill" title="Current Build Version">v{{ APP_VERSION }}</span>
                 <button id="btnThemeToggle" type="button" class="btn btn-ghost btn-sm theme-toggle-btn"
                     data-theme-toggle title="Toggle Light / Dark Mode">
