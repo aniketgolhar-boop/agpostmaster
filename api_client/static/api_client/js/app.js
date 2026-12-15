@@ -95,10 +95,45 @@
         );
     }
 
+    function isLocalhostUrl(rawUrl) {
+        try {
+            let s = String(rawUrl || "").trim();
+            if (!s) return false;
+            if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
+                s = "http://" + s;
+            }
+            const host = new URL(s).hostname.toLowerCase();
+            return (
+                host === "localhost" ||
+                host === "127.0.0.1" ||
+                host === "[::1]" ||
+                host === "::1" ||
+                host === "0.0.0.0" ||
+                host.endsWith(".localhost")
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    function shouldUseBrowserExecution(resolvedUrl) {
+        const mode = document.getElementById("execModeSelect")?.value || "auto";
+        if (mode === "browser") return true;
+        if (mode === "server") return false;
+        return isLocalhostUrl(resolvedUrl) && !isLocalhostUrl(window.location.origin);
+    }
+
     function updateUrlPreview() {
         const raw = document.getElementById("reqUrl").value;
-        document.getElementById("urlResolvedPreview").textContent =
-            interpolateLocal(raw) || "-";
+        const resolved = interpolateLocal(raw) || "-";
+        document.getElementById("urlResolvedPreview").textContent = resolved;
+
+        const badge = document.getElementById("execRouteBadge");
+        if (badge) {
+            const viaBrowser = resolved !== "-" && shouldUseBrowserExecution(resolved);
+            badge.textContent = viaBrowser ? "Route: Browser / PWA (Localhost)" : "Route: Server";
+            badge.classList.toggle("route-browser", viaBrowser);
+        }
     }
 
     function applyPermissionUi() {
@@ -719,16 +754,85 @@
         }
     }
 
+    async function executeViaBrowser(payload) {
+        const prep = await api(`/api/workspaces/${state.workspaceId}/execute/prepare/`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+        });
+
+        const headers = Object.assign({}, prep.headers || {});
+        const fetchOpts = {
+            method: prep.method,
+            headers,
+        };
+
+        if (prep.method !== "GET" && prep.method !== "HEAD") {
+            if (prep.body_type === "raw" || prep.body_type === "urlencoded") {
+                fetchOpts.body = prep.body_text || "";
+            } else if (prep.body_type === "formdata") {
+                for (const k of Object.keys(headers)) {
+                    if (k.toLowerCase() === "content-type") delete headers[k];
+                }
+                const fd = new FormData();
+                for (const [fk, fv] of prep.form_fields || []) {
+                    fd.append(fk, fv);
+                }
+                fetchOpts.body = fd;
+            }
+        }
+
+        const t0 = performance.now();
+        let statusCode = null;
+        const respHeaders = {};
+        let respText = "";
+        let fetchError = "";
+
+        try {
+            const resp = await fetch(prep.url, fetchOpts);
+            statusCode = resp.status;
+            resp.headers.forEach((v, k) => {
+                respHeaders[k] = v;
+            });
+            respText = await resp.text();
+        } catch (err) {
+            fetchError =
+                `Browser fetch failed (${err.message}). Ensure your localhost server at ${prep.url} is running and allows CORS, or run AGPostMAster locally.`;
+        }
+
+        const elapsedMs = Math.round(performance.now() - t0);
+        return api(`/api/workspaces/${state.workspaceId}/execute/finalize/`, {
+            method: "POST",
+            body: JSON.stringify({
+                request_id: payload.request_id,
+                method: prep.method,
+                resolved_url: prep.url,
+                request_headers: prep.headers,
+                status_code: statusCode,
+                response_headers: respHeaders,
+                response_body: respText,
+                response_time_ms: elapsedMs,
+                error: fetchError,
+                post_response_script: payload.post_response_script,
+                environment_id: prep.environment_id,
+                pre_logs: prep.script_logs || [],
+                pre_env_updates: prep.env_updates || [],
+            }),
+        });
+    }
+
     async function sendCurrentRequest() {
         const btn = document.getElementById("btnSendRequest");
         btn.disabled = true;
         btn.textContent = "Sending...";
         try {
             const payload = collectEditorPayload();
-            const res = await api(`/api/workspaces/${state.workspaceId}/execute/`, {
-                method: "POST",
-                body: JSON.stringify(payload),
-            });
+            const resolvedPreview = interpolateLocal(payload.url);
+            const res = shouldUseBrowserExecution(resolvedPreview)
+                ? await executeViaBrowser(payload)
+                : await api(`/api/workspaces/${state.workspaceId}/execute/`, {
+                      method: "POST",
+                      body: JSON.stringify(payload),
+                  });
             if (res.active_environment && state.workspaceData) {
                 const idx = state.workspaceData.environments.findIndex(
                     (e) => e.id === res.active_environment.id
@@ -1309,6 +1413,47 @@
                 await loadWorkspaceState();
                 showToast("History cleared");
             });
+
+        // Execution mode persistence
+        const execSelect = document.getElementById("execModeSelect");
+        if (execSelect) {
+            try {
+                const savedMode = localStorage.getItem("agpm_exec_mode");
+                if (savedMode && ["auto", "server", "browser"].includes(savedMode)) {
+                    execSelect.value = savedMode;
+                }
+            } catch { }
+            execSelect.addEventListener("change", () => {
+                try {
+                    localStorage.setItem("agpm_exec_mode", execSelect.value);
+                } catch { }
+                updateUrlPreview();
+            });
+        }
+
+        // PWA Install button
+        const installBtn = document.getElementById("btnInstallPwa");
+        if (installBtn) {
+            const isStandalone =
+                window.matchMedia("(display-mode: standalone)").matches ||
+                window.navigator.standalone === true;
+            if (isStandalone) {
+                installBtn.textContent = "App Mode";
+                installBtn.disabled = true;
+            }
+            installBtn.addEventListener("click", async () => {
+                if (window._agpmInstallPrompt) {
+                    window._agpmInstallPrompt.prompt();
+                    const choice = await window._agpmInstallPrompt.userChoice;
+                    if (choice && choice.outcome === "accepted") {
+                        showToast("Installing AGPostMAster app...");
+                    }
+                    window._agpmInstallPrompt = null;
+                } else {
+                    showToast("Use your browser menu -> 'Install AGPostMAster' / 'Add to Home Screen'.");
+                }
+            });
+        }
 
         // Ctrl+Enter / Cmd+Enter to send
         document.getElementById("reqUrl").addEventListener("keydown", (e) => {

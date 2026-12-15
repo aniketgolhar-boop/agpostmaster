@@ -293,8 +293,8 @@ def _persist_env_changes(environment, changes):
                 ).delete()
 
 
-def execute_api_request(workspace, user, payload, api_request_obj=None):
-    """Run pre-request script, send HTTP/HTTPS request, run post-response script, and persist env."""
+def _prepare_request_context(workspace, user, payload):
+    """Validate access, run pre-request script, and resolve URL/headers/body."""
     if not can_view_workspace(user, workspace):
         raise PermissionError("You do not have access to this workspace.")
 
@@ -318,9 +318,7 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
     body_raw = payload.get("body_raw") or ""
     body_form = payload.get("body_form") or []
     pre_script = payload.get("pre_request_script") or ""
-    post_script = payload.get("post_response_script") or ""
 
-    # Prepare header dict before pre-request script so script can inspect/add headers
     headers_dict = {}
     for item in raw_headers:
         if isinstance(item, dict) and item.get("enabled", True):
@@ -331,7 +329,6 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
     script_logs = []
     all_env_changes = []
 
-    # 1. Pre-request script (workspace-scoped)
     pre_req_proxy = RequestProxy(
         method=method,
         url=raw_url,
@@ -351,7 +348,6 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
     script_logs.extend(pre_result["logs"])
     all_env_changes.extend(pre_result["changes"])
 
-    # Interpolate headers after pre-request script updates env_dict
     resolved_headers = {}
     for k, v in headers_dict.items():
         rk = interpolate_variables(k, env_dict).strip()
@@ -372,8 +368,9 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
 
     resolved_url = _normalize_url(pre_req_proxy.url, params, env_dict)
 
-    # Prepare body
     body_bytes = None
+    body_text_out = ""
+    form_fields = []
     data_payload = None
     files_payload = None
     has_ct = any(k.lower() == "content-type" for k in resolved_headers)
@@ -383,6 +380,7 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
             interpolated_body = interpolate_variables(body_raw, env_dict)
             if body_raw_format == "json":
                 interpolated_body = _sanitize_json_payload(interpolated_body)
+            body_text_out = interpolated_body
             body_bytes = interpolated_body.encode("utf-8")
             data_payload = body_bytes
             if not has_ct:
@@ -401,7 +399,9 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
                     if fk:
                         fv = interpolate_variables(item.get("value", ""), env_dict)
                         pairs.append((fk, fv))
+                        form_fields.append([fk, fv])
             encoded_form = urllib.parse.urlencode(pairs)
+            body_text_out = encoded_form
             body_bytes = encoded_form.encode("utf-8")
             data_payload = pairs
             if not has_ct:
@@ -414,11 +414,11 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
                     if fk:
                         fv = interpolate_variables(item.get("value", ""), env_dict)
                         form_dict[fk] = fv
+                        form_fields.append([fk, fv])
             if requests_lib is not None:
                 files_payload = [(fk, (None, fv)) for fk, fv in form_dict.items()]
             else:
-                # Multipart fallback for stdlib urllib
-                boundary = f"----PostmanCloneBoundary{int(time.time() * 1000)}"
+                boundary = f"----AGPostMasterBoundary{int(time.time() * 1000)}"
                 parts = []
                 for fk, fv in form_dict.items():
                     parts.append(
@@ -430,38 +430,47 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
                 body_bytes = "".join(parts).encode("utf-8")
                 resolved_headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
 
-    # 2. Send HTTP/HTTPS request
-    start_ts = time.perf_counter()
-    status_code = None
-    resp_headers = {}
-    resp_raw = b""
-    resp_text = ""
-    error_message = ""
+    return {
+        "environment": environment,
+        "env_dict": env_dict,
+        "can_persist": can_persist,
+        "method": method,
+        "resolved_url": resolved_url,
+        "resolved_headers": resolved_headers,
+        "body_type": body_type,
+        "body_bytes": body_bytes,
+        "body_text": body_text_out,
+        "form_fields": form_fields,
+        "data_payload": data_payload,
+        "files_payload": files_payload,
+        "pre_req_proxy": pre_req_proxy,
+        "script_logs": script_logs,
+        "all_env_changes": all_env_changes,
+    }
 
-    try:
-        if requests_lib is not None:
-            status_code, resp_headers, resp_raw, resp_text = _send_http_via_requests(
-                method=method,
-                url=resolved_url,
-                headers=resolved_headers,
-                data=data_payload if body_type != "raw" else body_bytes,
-                files=files_payload,
-            )
-        else:
-            status_code, resp_headers, resp_raw, resp_text = _send_http_via_urllib(
-                method=method,
-                url=resolved_url,
-                headers=resolved_headers,
-                body_bytes=body_bytes,
-            )
-    except Exception as exc:
-        error_message = str(exc)
 
-    elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
-    size_bytes = len(resp_raw)
+def _finalize_request_context(
+    workspace,
+    user,
+    ctx,
+    status_code,
+    resp_headers,
+    resp_text,
+    size_bytes,
+    elapsed_ms,
+    error_message,
+    post_script,
+    api_request_obj=None,
+):
+    """Run post-response script, persist env changes, record history, and format output."""
+    environment = ctx["environment"]
+    env_dict = ctx["env_dict"]
+    can_persist = ctx["can_persist"]
+    script_logs = list(ctx["script_logs"])
+    all_env_changes = list(ctx["all_env_changes"])
 
     content_type = ""
-    for hk, hv in resp_headers.items():
+    for hk, hv in (resp_headers or {}).items():
         if hk.lower() == "content-type":
             content_type = hv
             break
@@ -469,8 +478,7 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
     detected_format = _detect_response_format(content_type, resp_text)
     pretty_body = _format_pretty_body(resp_text, detected_format)
 
-    # 3. Post-response script (workspace-scoped)
-    if not error_message and post_script.strip():
+    if not error_message and (post_script or "").strip():
         post_resp_proxy = ResponseProxy(
             status_code=status_code,
             headers_dict=resp_headers,
@@ -484,73 +492,58 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
             workspace_id=workspace.id,
             workspace_name=workspace.name,
             can_persist=can_persist,
-            request_proxy=pre_req_proxy,
+            request_proxy=ctx["pre_req_proxy"],
             response_proxy=post_resp_proxy,
         )
         script_logs.extend(post_result["logs"])
         all_env_changes.extend(post_result["changes"])
 
-    # 4. Persist workspace environment updates ONLY if user can edit this workspace
     if can_persist and environment is not None and all_env_changes:
         _persist_env_changes(environment, all_env_changes)
 
-    # 5. Record execution history
     RequestHistory.objects.create(
         workspace=workspace,
         api_request=api_request_obj,
         executed_by=user,
-        method=method,
-        resolved_url=resolved_url,
+        method=ctx["method"],
+        resolved_url=ctx["resolved_url"],
         status_code=status_code,
         response_time_ms=elapsed_ms,
         response_size_bytes=size_bytes,
         content_type=content_type[:120],
-        response_headers=resp_headers,
-        response_body=resp_text[:200000],
+        response_headers=resp_headers or {},
+        response_body=(resp_text or "")[:200000],
         script_logs=script_logs,
-        error_message=error_message,
+        error_message=error_message or "",
     )
 
     updated_env_vars = []
     if environment is not None:
-        if can_persist:
-            updated_env_vars = [
-                {
-                    "id": v.id,
-                    "key": v.key,
-                    "value": v.value,
-                    "is_secret": v.is_secret,
-                    "enabled": v.enabled,
-                }
-                for v in environment.variables.all()
-            ]
-        else:
-            # Show read-only DB values for view users
-            updated_env_vars = [
-                {
-                    "id": v.id,
-                    "key": v.key,
-                    "value": v.value,
-                    "is_secret": v.is_secret,
-                    "enabled": v.enabled,
-                }
-                for v in environment.variables.all()
-            ]
+        updated_env_vars = [
+            {
+                "id": v.id,
+                "key": v.key,
+                "value": v.value,
+                "is_secret": v.is_secret,
+                "enabled": v.enabled,
+            }
+            for v in environment.variables.all()
+        ]
 
     return {
         "ok": not bool(error_message),
-        "error": error_message,
+        "error": error_message or "",
         "status_code": status_code,
         "status_text": _status_reason(status_code),
         "response_time_ms": elapsed_ms,
         "response_size_bytes": size_bytes,
         "content_type": content_type,
         "detected_format": detected_format,
-        "response_headers": resp_headers,
-        "response_body": resp_text,
+        "response_headers": resp_headers or {},
+        "response_body": resp_text or "",
         "pretty_body": pretty_body,
-        "resolved_url": resolved_url,
-        "request_headers_sent": resolved_headers,
+        "resolved_url": ctx["resolved_url"],
+        "request_headers_sent": ctx["resolved_headers"],
         "script_logs": script_logs,
         "env_updates": all_env_changes,
         "active_environment": {
@@ -562,3 +555,125 @@ def execute_api_request(workspace, user, payload, api_request_obj=None):
         if environment
         else None,
     }
+
+
+def execute_api_request(workspace, user, payload, api_request_obj=None):
+    """Run pre-request script, send HTTP/HTTPS request, run post-response script, and persist env."""
+    ctx = _prepare_request_context(workspace, user, payload)
+
+    start_ts = time.perf_counter()
+    status_code = None
+    resp_headers = {}
+    resp_raw = b""
+    resp_text = ""
+    error_message = ""
+
+    try:
+        if requests_lib is not None:
+            status_code, resp_headers, resp_raw, resp_text = _send_http_via_requests(
+                method=ctx["method"],
+                url=ctx["resolved_url"],
+                headers=ctx["resolved_headers"],
+                data=ctx["data_payload"] if ctx["body_type"] != "raw" else ctx["body_bytes"],
+                files=ctx["files_payload"],
+            )
+        else:
+            status_code, resp_headers, resp_raw, resp_text = _send_http_via_urllib(
+                method=ctx["method"],
+                url=ctx["resolved_url"],
+                headers=ctx["resolved_headers"],
+                body_bytes=ctx["body_bytes"],
+            )
+    except Exception as exc:
+        error_message = str(exc)
+
+    elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
+    return _finalize_request_context(
+        workspace=workspace,
+        user=user,
+        ctx=ctx,
+        status_code=status_code,
+        resp_headers=resp_headers,
+        resp_text=resp_text,
+        size_bytes=len(resp_raw),
+        elapsed_ms=elapsed_ms,
+        error_message=error_message,
+        post_script=payload.get("post_response_script") or "",
+        api_request_obj=api_request_obj,
+    )
+
+
+def prepare_browser_execution(workspace, user, payload):
+    """Prepare a request (including pre-script & env interpolation) for browser-side fetch."""
+    ctx = _prepare_request_context(workspace, user, payload)
+    if ctx["can_persist"] and ctx["environment"] is not None and ctx["all_env_changes"]:
+        _persist_env_changes(ctx["environment"], ctx["all_env_changes"])
+
+    return {
+        "method": ctx["method"],
+        "url": ctx["resolved_url"],
+        "headers": ctx["resolved_headers"],
+        "body_type": ctx["body_type"],
+        "body_text": ctx["body_text"],
+        "form_fields": ctx["form_fields"],
+        "environment_id": ctx["environment"].id if ctx["environment"] else None,
+        "script_logs": ctx["script_logs"],
+        "env_updates": ctx["all_env_changes"],
+    }
+
+
+def finalize_browser_execution(workspace, user, payload, api_request_obj=None):
+    """Run post-response script, persist env changes, and log history for browser-side fetch."""
+    if not can_view_workspace(user, workspace):
+        raise PermissionError("You do not have access to this workspace.")
+
+    can_persist = can_edit_workspace(user, workspace)
+    environment = _get_workspace_environment(
+        workspace, environment_id=payload.get("environment_id")
+    )
+    env_dict = {}
+    if environment is not None:
+        for var in environment.variables.filter(enabled=True):
+            env_dict[var.key] = var.value
+
+    method = (payload.get("method") or "GET").upper()
+    resolved_url = payload.get("resolved_url") or ""
+    request_headers = payload.get("request_headers") or {}
+    resp_text = payload.get("response_body") or ""
+    size_bytes = len(resp_text.encode("utf-8"))
+
+    ctx = {
+        "environment": environment,
+        "env_dict": env_dict,
+        "can_persist": can_persist,
+        "method": method,
+        "resolved_url": resolved_url,
+        "resolved_headers": request_headers,
+        "pre_req_proxy": RequestProxy(
+            method=method,
+            url=resolved_url,
+            headers_dict=dict(request_headers),
+            body="",
+        ),
+        "script_logs": list(payload.get("pre_logs") or []),
+        "all_env_changes": [],
+    }
+
+    result = _finalize_request_context(
+        workspace=workspace,
+        user=user,
+        ctx=ctx,
+        status_code=payload.get("status_code"),
+        resp_headers=payload.get("response_headers") or {},
+        resp_text=resp_text,
+        size_bytes=size_bytes,
+        elapsed_ms=int(payload.get("response_time_ms") or 0),
+        error_message=payload.get("error") or "",
+        post_script=payload.get("post_response_script") or "",
+        api_request_obj=api_request_obj,
+    )
+    # Include pre-request env updates in summary if any occurred
+    pre_updates = payload.get("pre_env_updates") or []
+    if pre_updates:
+        result["env_updates"] = list(pre_updates) + result["env_updates"]
+    return result

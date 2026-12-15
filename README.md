@@ -20,6 +20,11 @@ A full-featured Postman clone built with Python & Django supporting user authent
    - Supports Python syntax natively as well as common Postman JS patterns (`const`/`let`/`var`, `//` comments, `if (...) { ... }`, `pm.environment.get/set`, `pm.response.json()`, `console.log()`).
 6. **Strict Workspace Isolation**:
    - Every environment, variable, pre/post script execution, collection, and history entry is scoped strictly to its workspace. Scripts and `{{variables}}` in Workspace A cannot read or modify environments in Workspace B.
+7. **PWA Install & Localhost API Execution**:
+   - Installable as a desktop/mobile app via `/manifest.webmanifest` and `/sw.js` (**Install App** button in the navbar).
+   - **Auto (Localhost -> Browser)** route automatically sends `localhost` / `127.0.0.1` APIs directly from the user's browser/PWA (using `/execute/prepare/` -> browser `fetch()` -> `/execute/finalize/`) so local APIs work even when AGPostMAster is deployed on Render.
+8. **Automatic Build Versioning & Cache Busting**:
+   - `APP_VERSION` in `postman_project/settings.py` automatically appends `RENDER_GIT_COMMIT` on Render deploys (or reads `APP_VERSION` env var) and appends `?v={{ APP_VERSION }}` to CSS/JS/manifest/SW assets while purging old Service Worker caches on activation.
 
 ## Setup & Run Instructions
 

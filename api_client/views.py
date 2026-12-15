@@ -9,7 +9,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 
 from .forms import RegisterForm, StyledAuthenticationForm
-from .http_executor import execute_api_request
+from .http_executor import (
+    execute_api_request,
+    finalize_browser_execution,
+    prepare_browser_execution,
+)
 from .importer import import_collections_into_workspace
 from .models import (
     ApiRequest,
@@ -735,6 +739,62 @@ def api_execute_request(request, workspace_id):
 
     try:
         result = execute_api_request(
+            workspace=workspace,
+            user=request.user,
+            payload=data,
+            api_request_obj=api_request_obj,
+        )
+        return JsonResponse(result)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except PermissionError as exc:
+        return JsonResponse({"error": str(exc)}, status=403)
+
+
+@login_required
+@require_POST
+def api_execute_prepare(request, workspace_id):
+    """Prepare interpolated URL, headers, and body for browser-side localhost execution."""
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    if not can_view_workspace(request.user, workspace):
+        return JsonResponse({"error": "Access denied."}, status=403)
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    try:
+        prepared = prepare_browser_execution(
+            workspace=workspace,
+            user=request.user,
+            payload=data,
+        )
+        return JsonResponse(prepared)
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except PermissionError as exc:
+        return JsonResponse({"error": str(exc)}, status=403)
+
+
+@login_required
+@require_POST
+def api_execute_finalize(request, workspace_id):
+    """Run post-response script, persist env changes, and log history for browser fetch."""
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    if not can_view_workspace(request.user, workspace):
+        return JsonResponse({"error": "Access denied."}, status=403)
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+
+    api_request_obj = None
+    req_id = data.get("request_id")
+    if req_id:
+        api_request_obj = ApiRequest.objects.filter(
+            id=req_id, workspace=workspace
+        ).first()
+
+    try:
+        result = finalize_browser_execution(
             workspace=workspace,
             user=request.user,
             payload=data,

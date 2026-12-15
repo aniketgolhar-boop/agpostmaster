@@ -1,8 +1,12 @@
 from django.urls import path
 
-from . import views
+from . import pwa, views
 
 urlpatterns = [
+    # PWA Manifest, Icons & Versioned Service Worker
+    path("manifest.webmanifest", pwa.pwa_manifest_view, name="pwa_manifest"),
+    path("sw.js", pwa.pwa_service_worker_view, name="pwa_service_worker"),
+    path("pwa-icon-<int:size>.png", pwa.pwa_icon_view, name="pwa_icon"),
     # Pages & Auth
     path("", views.home_view, name="home"),
     path("login/", views.login_view, name="login"),
@@ -109,6 +113,16 @@ urlpatterns = [
         "api/workspaces/<int:workspace_id>/execute/",
         views.api_execute_request,
         name="api_execute_request",
+    ),
+    path(
+        "api/workspaces/<int:workspace_id>/execute/prepare/",
+        views.api_execute_prepare,
+        name="api_execute_prepare",
+    ),
+    path(
+        "api/workspaces/<int:workspace_id>/execute/finalize/",
+        views.api_execute_finalize,
+        name="api_execute_finalize",
     ),
     path(
         "api/workspaces/<int:workspace_id>/history/clear/",

@@ -45,6 +45,9 @@
             </div>
 
             <div class="user-menu">
+                <button id="btnInstallPwa" type="button" class="btn btn-secondary btn-sm" data-pwa-install
+                    title="Install AGPostMAster as a desktop/mobile app">Install App</button>
+                <span class="version-pill" title="Current Build Version">v{{ APP_VERSION }}</span>
                 <button id="btnThemeToggle" type="button" class="btn btn-ghost btn-sm theme-toggle-btn"
                     data-theme-toggle title="Toggle Light / Dark Mode">
                     <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -136,10 +139,16 @@
                 </select>
                 <input id="reqUrl" type="text" class="url-input" placeholder="Enter URL or use {{base_url}}/endpoint"
                     value="{{base_url}}">
+                <select id="execModeSelect" class="select-dark select-exec-mode" title="Execution route: Auto runs localhost APIs directly from your browser/PWA">
+                    <option value="auto">Auto (Localhost &rarr; Browser)</option>
+                    <option value="server">Server Proxy</option>
+                    <option value="browser">Browser Direct</option>
+                </select>
                 <button id="btnSendRequest" class="btn btn-send">Send</button>
             </div>
             <div id="urlPreviewLine" class="url-preview-line">
                 Resolved preview: <span id="urlResolvedPreview">-</span>
+                <span id="execRouteBadge" class="route-badge"></span>
             </div>
 
             <!-- Split 50% / 50% Request & Response Columns -->
@@ -534,5 +543,5 @@
         csrfToken: "{{ csrf_token }}"
     };
 </script>
-<script src="{% static 'api_client/js/app.js' %}"></script>
+<script src="{% static 'api_client/js/app.js' %}?v={{ APP_VERSION|urlencode }}"></script>
 {% endblock %}

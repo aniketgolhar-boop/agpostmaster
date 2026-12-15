@@ -5,8 +5,13 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}AGPostMaster - API Workspace{% endblock %}</title>
-    <link rel="icon" type="image/svg+xml" href="{% static 'api_client/img/agpm-logo.svg' %}">
+    <meta name="theme-color" content="#ff6c37">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="AGPostMAster">
+    <title>{% block title %}AGPostMAster - API Workspace{% endblock %}</title>
+    <link rel="manifest" href="{% url 'pwa_manifest' %}?v={{ APP_VERSION|urlencode }}">
+    <link rel="icon" type="image/svg+xml" href="{% static 'api_client/img/agpm-logo.svg' %}?v={{ APP_VERSION|urlencode }}">
+    <link rel="apple-touch-icon" href="/pwa-icon-192.png?v={{ APP_VERSION|urlencode }}">
     <script>
         (function () {
             try {
@@ -16,7 +21,7 @@
             } catch (e) { }
         })();
     </script>
-    <link rel="stylesheet" href="{% static 'api_client/css/app.css' %}">
+    <link rel="stylesheet" href="{% static 'api_client/css/app.css' %}?v={{ APP_VERSION|urlencode }}">
     {% block extra_head %}{% endblock %}
 </head>
 
@@ -44,6 +49,34 @@
                     btn.addEventListener("click", window.toggleAgpmTheme);
                 });
             });
+
+            // PWA Service Worker registration & Install App prompt handling
+            window._agpmInstallPrompt = null;
+            window.addEventListener("beforeinstallprompt", function (e) {
+                e.preventDefault();
+                window._agpmInstallPrompt = e;
+                document.querySelectorAll("[data-pwa-install]").forEach(function (btn) {
+                    btn.classList.add("pwa-ready");
+                    btn.classList.remove("hidden");
+                });
+            });
+            window.addEventListener("appinstalled", function () {
+                window._agpmInstallPrompt = null;
+                document.querySelectorAll("[data-pwa-install]").forEach(function (btn) {
+                    btn.textContent = "Installed";
+                    btn.disabled = true;
+                });
+            });
+            if ("serviceWorker" in navigator) {
+                window.addEventListener("load", function () {
+                    navigator.serviceWorker
+                        .register("/sw.js?v={{ APP_VERSION|urlencode }}", { scope: "/" })
+                        .then(function (reg) {
+                            if (reg && reg.update) reg.update();
+                        })
+                        .catch(function () { });
+                });
+            }
         })();
     </script>
     {% block extra_scripts %}{% endblock %}

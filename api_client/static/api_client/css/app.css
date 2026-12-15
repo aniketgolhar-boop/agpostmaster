@@ -416,6 +416,44 @@ code {
     font-weight: 600;
 }
 
+.version-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+
+.pwa-ready {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.select-exec-mode {
+    width: auto;
+    min-width: 175px;
+    padding: 6px 8px;
+    font-size: 12px;
+}
+
+.route-badge {
+    margin-left: 8px;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+}
+
+.route-badge.route-browser {
+    color: var(--green);
+    border-color: rgba(34, 197, 94, 0.4);
+}
+
 /* Workspace Body */
 .workspace-body {
     display: flex;
