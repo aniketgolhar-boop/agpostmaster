@@ -51,3 +51,13 @@ Then open `http://127.0.0.1:8000/` or your machine's `ipconfig` IPv4 address (e.
   ```powershell
   New-NetFirewallRule -DisplayName "Django PostClone 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
   ```
+
+### Deploying on Render Without Losing Data
+Render's container filesystem resets on every GitHub push, so `db.sqlite3` inside the repo directory is wiped unless you use an external database or a persistent disk:
+- **Option 1 (Recommended — Works on Free Tier): PostgreSQL (`DATABASE_URL`)**
+  1. Create a PostgreSQL database (Render PostgreSQL, Neon, or Supabase) and copy its connection string.
+  2. In your Render Web Service -> **Environment** -> add `DATABASE_URL` = `<your-postgres-url>`.
+  3. On every deploy, `pip install -r requirements.txt && python manage.py migrate --noinput` will apply schema migrations without erasing existing rows.
+- **Option 2 (Paid Render Disk): Persistent SQLite (`SQLITE_DB_PATH`)**
+  1. Attach a Render Disk mounted at `/var/data`.
+  2. In Render **Environment**, set `SQLITE_DB_PATH=/var/data/db.sqlite3`.

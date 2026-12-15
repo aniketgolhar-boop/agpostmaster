@@ -121,12 +121,49 @@ TEMPLATES = [
 WSGI_APPLICATION = "postman_project.wsgi.application"
 ASGI_APPLICATION = "postman_project.asgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+_database_url = os.environ.get("DATABASE_URL", "").strip()
+if _database_url:
+    try:
+        import dj_database_url
+
+        DATABASES = {
+            "default": dj_database_url.parse(
+                _database_url,
+                conn_max_age=600,
+                conn_health_checks=True,
+            )
+        }
+    except ImportError:
+        from urllib.parse import urlparse
+
+        _parsed = urlparse(_database_url)
+        DATABASES = {
+            "default": {
+                "ENGINE": "django.db.backends.postgresql",
+                "NAME": _parsed.path.lstrip("/"),
+                "USER": _parsed.username or "",
+                "PASSWORD": _parsed.password or "",
+                "HOST": _parsed.hostname or "",
+                "PORT": str(_parsed.port or "5432"),
+                "CONN_MAX_AGE": 600,
+            }
+        }
+else:
+    _sqlite_path = os.environ.get("SQLITE_DB_PATH", "").strip()
+    if _sqlite_path:
+        _db_file = Path(_sqlite_path)
+        try:
+            _db_file.parent.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+    else:
+        _db_file = BASE_DIR / "db.sqlite3"
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": _db_file,
+        }
     }
-}
 
 AUTH_PASSWORD_VALIDATORS = [
     {
