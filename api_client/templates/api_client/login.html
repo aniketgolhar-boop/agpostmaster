@@ -1,0 +1,43 @@
+{% extends "api_client/base.html" %}
+
+{% block title %}Sign In - PostClone{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+
+{% block content %}
+<div class="auth-wrapper">
+    <div class="auth-card">
+        <div class="auth-brand">
+            <span class="brand-logo">P</span>
+            <div>
+                <h1>PostClone</h1>
+                <p>Django API Client &amp; Team Workspaces</p>
+            </div>
+        </div>
+
+        <h2>Sign in to your account</h2>
+
+        {% if form.errors %}
+        <div class="alert-error">
+            Invalid username or password. Please try again.
+        </div>
+        {% endif %}
+
+        <form method="post" class="auth-form">
+            {% csrf_token %}
+            <div class="form-group">
+                <label for="{{ form.username.id_for_label }}">Username</label>
+                {{ form.username }}
+            </div>
+            <div class="form-group">
+                <label for="{{ form.password.id_for_label }}">Password</label>
+                {{ form.password }}
+            </div>
+            <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        </form>
+
+        <div class="auth-footer">
+            Don't have an account? <a href="{% url 'register' %}">Create one</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

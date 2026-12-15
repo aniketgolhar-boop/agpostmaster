@@ -1,0 +1,1324 @@
+(function () {
+    const BOOT = window.POSTCLONE_BOOT;
+    if (!BOOT) return;
+
+    const state = {
+        workspaceId: BOOT.workspaceId,
+        canEdit: BOOT.canEdit,
+        isOwner: BOOT.isOwner,
+        workspaceData: null,
+        editingEnvId: null,
+        collapsedFolders: new Set(),
+        searchQuery: "",
+        currentRequest: defaultRequest(),
+        lastResponse: null,
+        respViewMode: "pretty",
+    };
+
+    function defaultRequest() {
+        return {
+            id: null,
+            collection_id: null,
+            name: "Untitled Request",
+            method: "GET",
+            url: "{{base_url}}",
+            params: [],
+            headers: [],
+            auth_type: "none",
+            auth_config: { token: "{{auth_token}}", username: "", password: "" },
+            body_type: "none",
+            body_raw_format: "json",
+            body_raw: "",
+            body_form: [],
+            pre_request_script: "",
+            post_response_script: "",
+        };
+    }
+
+    async function api(url, options = {}) {
+        const headers = Object.assign(
+            {
+                "Content-Type": "application/json",
+                "X-CSRFToken": BOOT.csrfToken,
+            },
+            options.headers || {}
+        );
+        const res = await fetch(url, Object.assign({}, options, { headers }));
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `Request failed (${res.status})`);
+        }
+        return data;
+    }
+
+    function showToast(msg, isError = false) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.style.borderColor = isError ? "#ef4444" : "#34343c";
+        el.classList.remove("hidden");
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => el.classList.add("hidden"), 3000);
+    }
+
+    function escapeHtml(str) {
+        return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    function getActiveEnv() {
+        if (!state.workspaceData) return null;
+        const envs = state.workspaceData.environments || [];
+        return (
+            envs.find((e) => e.id === state.workspaceData.active_environment_id) ||
+            envs[0] ||
+            null
+        );
+    }
+
+    function getActiveEnvMap() {
+        const env = getActiveEnv();
+        const map = {};
+        if (!env) return map;
+        for (const v of env.variables || []) {
+            if (v.enabled) map[v.key] = v.value;
+        }
+        return map;
+    }
+
+    function interpolateLocal(text) {
+        const map = getActiveEnvMap();
+        return String(text || "").replace(/(?:\{\{|<<)\s*([A-Za-z0-9_.-]+)\s*(?:\}\}|>>)/g, (m, k) =>
+            Object.prototype.hasOwnProperty.call(map, k) ? map[k] : m
+        );
+    }
+
+    function updateUrlPreview() {
+        const raw = document.getElementById("reqUrl").value;
+        document.getElementById("urlResolvedPreview").textContent =
+            interpolateLocal(raw) || "-";
+    }
+
+    function applyPermissionUi() {
+        document.querySelectorAll(".edit-only").forEach((el) => {
+            el.disabled = !state.canEdit;
+        });
+    }
+
+    async function loadWorkspaceState() {
+        const data = await api(`/api/workspaces/${state.workspaceId}/state/`);
+        state.workspaceData = data;
+        state.canEdit = data.can_edit;
+        state.isOwner = data.is_owner;
+        applyPermissionUi();
+        renderEnvSelector();
+        renderCollections();
+        renderEnvironmentsSidebar();
+        renderHistory();
+        renderCollectionDropdown();
+        updateUrlPreview();
+
+        // Load starter request on initial boot if nothing loaded yet
+        if (!state.currentRequest._initialized) {
+            const firstReq = findFirstRequest(data.collections || []);
+            if (firstReq) {
+                loadRequestIntoEditor(firstReq);
+            } else {
+                loadRequestIntoEditor(defaultRequest());
+            }
+        }
+    }
+
+    function findFirstRequest(cols) {
+        for (const col of cols) {
+            if (col.requests && col.requests.length > 0) return col.requests[0];
+            if (col.subfolders && col.subfolders.length > 0) {
+                const nested = findFirstRequest(col.subfolders);
+                if (nested) return nested;
+            }
+        }
+        return null;
+    }
+
+    function renderEnvSelector() {
+        const select = document.getElementById("activeEnvSelect");
+        const envs = state.workspaceData.environments || [];
+        const activeId = state.workspaceData.active_environment_id;
+        select.innerHTML = "";
+        if (envs.length === 0) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "No Environment";
+            select.appendChild(opt);
+            return;
+        }
+        for (const env of envs) {
+            const opt = document.createElement("option");
+            opt.value = env.id;
+            opt.textContent = env.name;
+            if (env.id === activeId) opt.selected = true;
+            select.appendChild(opt);
+        }
+        select.disabled = !state.canEdit;
+    }
+
+    function renderCollectionDropdown() {
+        const select = document.getElementById("reqCollectionSelect");
+        const currentVal = state.currentRequest.collection_id || "";
+        select.innerHTML = '<option value="">No Collection</option>';
+        function appendOptions(cols, prefix) {
+            for (const col of cols || []) {
+                const label = prefix ? `${prefix} / ${col.name}` : col.name;
+                const opt = document.createElement("option");
+                opt.value = col.id;
+                opt.textContent = label;
+                if (String(col.id) === String(currentVal)) opt.selected = true;
+                select.appendChild(opt);
+                if (col.subfolders && col.subfolders.length > 0) {
+                    appendOptions(col.subfolders, label);
+                }
+            }
+        }
+        appendOptions(state.workspaceData.collections || [], "");
+    }
+
+    function countRequestsRecursive(col) {
+        let count = (col.requests || []).length;
+        for (const sub of col.subfolders || []) {
+            count += countRequestsRecursive(sub);
+        }
+        return count;
+    }
+
+    function filterCollectionNode(col, query) {
+        if (!query) return col;
+        const q = query.toLowerCase();
+        const colMatches = (col.name || "").toLowerCase().includes(q);
+        const matchingReqs = (col.requests || []).filter(
+            (r) =>
+                (r.name || "").toLowerCase().includes(q) ||
+                (r.url || "").toLowerCase().includes(q) ||
+                (r.method || "").toLowerCase().includes(q)
+        );
+        const matchingSubs = (col.subfolders || [])
+            .map((sub) => filterCollectionNode(sub, query))
+            .filter(Boolean);
+        if (colMatches || matchingReqs.length > 0 || matchingSubs.length > 0) {
+            return Object.assign({}, col, {
+                requests: colMatches ? col.requests : matchingReqs,
+                subfolders: colMatches ? col.subfolders : matchingSubs,
+            });
+        }
+        return null;
+    }
+
+    function buildCollectionBlock(col, isSubfolder = false) {
+        const block = document.createElement("div");
+        block.className = isSubfolder ? "collection-block subfolder-block" : "collection-block";
+
+        const isCollapsed = !state.searchQuery && state.collapsedFolders.has(col.id);
+        const totalReqs = countRequestsRecursive(col);
+
+        const header = document.createElement("div");
+        header.className = "collection-header";
+        header.innerHTML = `
+            <span class="collection-title">
+                <span class="folder-toggle">${isCollapsed ? "&#9654;" : "&#9660;"}</span>
+                &#128193; ${escapeHtml(col.name)}
+                <span class="folder-count">(${totalReqs})</span>
+            </span>
+            ${state.canEdit ? `<button class="icon-btn" title="Delete Collection">&times;</button>` : ""}
+        `;
+        header.addEventListener("click", () => {
+            if (state.collapsedFolders.has(col.id)) {
+                state.collapsedFolders.delete(col.id);
+            } else {
+                state.collapsedFolders.add(col.id);
+            }
+            renderCollections();
+        });
+        if (state.canEdit) {
+            header.querySelector(".icon-btn").addEventListener("click", async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Delete folder "${col.name}" and all nested requests?`)) return;
+                await api(`/api/workspaces/${state.workspaceId}/collections/${col.id}/delete/`, {
+                    method: "POST",
+                });
+                await loadWorkspaceState();
+                showToast("Collection deleted");
+            });
+        }
+        block.appendChild(header);
+
+        const childrenWrap = document.createElement("div");
+        childrenWrap.className = isCollapsed ? "collection-children collapsed" : "collection-children";
+
+        for (const sub of col.subfolders || []) {
+            childrenWrap.appendChild(buildCollectionBlock(sub, true));
+        }
+        for (const req of col.requests || []) {
+            childrenWrap.appendChild(buildRequestTreeItem(req));
+        }
+        block.appendChild(childrenWrap);
+        return block;
+    }
+
+    function renderCollections() {
+        const container = document.getElementById("collectionsTree");
+        container.innerHTML = "";
+        const rawCols = state.workspaceData.collections || [];
+        const q = state.searchQuery.trim().toLowerCase();
+        const cols = rawCols
+            .map((c) => filterCollectionNode(c, q))
+            .filter(Boolean);
+        const loose = (state.workspaceData.loose_requests || []).filter((r) => {
+            if (!q) return true;
+            return (
+                (r.name || "").toLowerCase().includes(q) ||
+                (r.url || "").toLowerCase().includes(q)
+            );
+        });
+
+        for (const col of cols) {
+            container.appendChild(buildCollectionBlock(col, false));
+        }
+
+        if (loose.length > 0) {
+            const looseBlock = document.createElement("div");
+            looseBlock.className = "collection-block";
+            const header = document.createElement("div");
+            header.className = "collection-header";
+            header.innerHTML = `<span class="collection-title">Unorganized Requests</span>`;
+            looseBlock.appendChild(header);
+            for (const req of loose) {
+                looseBlock.appendChild(buildRequestTreeItem(req));
+            }
+            container.appendChild(looseBlock);
+        }
+
+        if (cols.length === 0 && loose.length === 0) {
+            container.innerHTML = `<div class="muted-text" style="padding:12px;">${q ? "No matching requests." : "No saved requests yet."}</div>`;
+        }
+    }
+
+    function buildRequestTreeItem(req) {
+        const item = document.createElement("div");
+        item.className =
+            "request-item" + (state.currentRequest.id === req.id ? " active" : "");
+        item.innerHTML = `
+            <span class="method-badge badge-${escapeHtml(req.method)}">${escapeHtml(req.method)}</span>
+            <span class="request-item-name">${escapeHtml(req.name)}</span>
+            ${state.canEdit ? `<button class="icon-btn" title="Delete Request">&times;</button>` : ""}
+        `;
+        item.addEventListener("click", () => loadRequestIntoEditor(req));
+        if (state.canEdit) {
+            item.querySelector(".icon-btn").addEventListener("click", async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Delete "${req.name}"?`)) return;
+                await api(`/api/workspaces/${state.workspaceId}/requests/${req.id}/delete/`, {
+                    method: "POST",
+                });
+                if (state.currentRequest.id === req.id) {
+                    loadRequestIntoEditor(defaultRequest());
+                }
+                await loadWorkspaceState();
+                showToast("Request deleted");
+            });
+        }
+        return item;
+    }
+
+    function renderEnvironmentsSidebar() {
+        const container = document.getElementById("environmentsList");
+        container.innerHTML = "";
+        const envs = state.workspaceData.environments || [];
+        const activeId = state.workspaceData.active_environment_id;
+
+        for (const env of envs) {
+            const isActive = env.id === activeId;
+            const card = document.createElement("div");
+            card.className = "env-card" + (isActive ? " active-env" : "");
+            const varsHtml = (env.variables || [])
+                .map((v) => {
+                    const shownVal = v.is_secret && v.value ? "••••••••" : v.value || "(empty)";
+                    return `<div class="env-var-chip"><span>${escapeHtml(v.key)}</span><span>${escapeHtml(shownVal)}</span></div>`;
+                })
+                .join("");
+
+            card.innerHTML = `
+                <div class="env-card-head">
+                    <strong>${escapeHtml(env.name)}${isActive ? " (Active)" : ""}</strong>
+                    <div>
+                        ${!isActive && state.canEdit ? `<button class="btn btn-xs btn-ghost btn-activate-env">Use</button>` : ""}
+                        <button class="btn btn-xs btn-secondary btn-edit-env">${state.canEdit ? "Edit" : "View"}</button>
+                    </div>
+                </div>
+                <div class="env-vars-preview">${varsHtml || "<span class='muted-text'>No variables</span>"}</div>
+            `;
+
+            const activateBtn = card.querySelector(".btn-activate-env");
+            if (activateBtn) {
+                activateBtn.addEventListener("click", () => activateEnvironment(env.id));
+            }
+            card.querySelector(".btn-edit-env").addEventListener("click", () =>
+                openEnvModal(env.id)
+            );
+            container.appendChild(card);
+        }
+    }
+
+    function renderHistory() {
+        const container = document.getElementById("historyList");
+        container.innerHTML = "";
+        const items = state.workspaceData.history || [];
+        if (items.length === 0) {
+            container.innerHTML = `<div class="muted-text" style="padding:12px;">No history yet.</div>`;
+            return;
+        }
+        for (const h of items) {
+            const el = document.createElement("div");
+            el.className = "history-item";
+            const statusClass =
+                h.status_code >= 200 && h.status_code < 300
+                    ? "status-ok"
+                    : h.status_code >= 400
+                    ? "status-err"
+                    : "status-warn";
+            el.innerHTML = `
+                <div class="history-top">
+                    <span class="method-badge badge-${escapeHtml(h.method)}">${escapeHtml(h.method)}</span>
+                    <span class="stat-pill ${statusClass}">${h.status_code || "ERR"}</span>
+                </div>
+                <div class="history-url">${escapeHtml(h.resolved_url)}</div>
+                <div class="muted-text" style="margin-top:4px;">${h.response_time_ms || 0} ms &bull; by ${escapeHtml(h.executed_by)}</div>
+            `;
+            el.addEventListener("click", async () => {
+                try {
+                    const detail = await api(
+                        `/api/workspaces/${state.workspaceId}/history/${h.id}/`
+                    );
+                    renderResponse({
+                        ok: !detail.error,
+                        error: detail.error,
+                        status_code: detail.status_code,
+                        status_text: "",
+                        response_time_ms: detail.response_time_ms,
+                        response_size_bytes: detail.response_size_bytes,
+                        content_type: detail.content_type,
+                        detected_format: (detail.content_type || "").toLowerCase().includes("html")
+                            ? "html"
+                            : (detail.content_type || "").toLowerCase().includes("json")
+                            ? "json"
+                            : "text",
+                        response_headers: detail.response_headers,
+                        response_body: detail.response_body,
+                        pretty_body: tryPrettyJson(detail.response_body),
+                        script_logs: detail.script_logs,
+                    });
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+            container.appendChild(el);
+        }
+    }
+
+    function tryPrettyJson(text) {
+        try {
+            return JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+            return text || "";
+        }
+    }
+
+    function loadRequestIntoEditor(req) {
+        state.currentRequest = JSON.parse(JSON.stringify(req));
+        state.currentRequest._initialized = true;
+
+        document.getElementById("reqName").value = state.currentRequest.name || "Untitled Request";
+        const methodSelect = document.getElementById("reqMethod");
+        methodSelect.value = state.currentRequest.method || "GET";
+        updateMethodColor();
+
+        document.getElementById("reqUrl").value = state.currentRequest.url || "";
+        renderCollectionDropdown();
+        renderKvTable("params", state.currentRequest.params || []);
+        renderKvTable("headers", state.currentRequest.headers || []);
+        renderKvTable("bodyForm", state.currentRequest.body_form || []);
+
+        const authType = state.currentRequest.auth_type || "none";
+        document.getElementById("authTypeSelect").value = authType;
+        document.getElementById("bearerTokenInput").value =
+            (state.currentRequest.auth_config || {}).token || "";
+        document.getElementById("basicUserInput").value =
+            (state.currentRequest.auth_config || {}).username || "";
+        document.getElementById("basicPassInput").value =
+            (state.currentRequest.auth_config || {}).password || "";
+        toggleAuthBoxes();
+
+        const bodyType = state.currentRequest.body_type || "none";
+        const radio = document.querySelector(`input[name="bodyType"][value="${bodyType}"]`);
+        if (radio) radio.checked = true;
+        document.getElementById("bodyRawFormat").value =
+            state.currentRequest.body_raw_format || "json";
+        document.getElementById("bodyRawInput").value = state.currentRequest.body_raw || "";
+        toggleBodyBoxes();
+
+        document.getElementById("preScriptInput").value =
+            state.currentRequest.pre_request_script || "";
+        document.getElementById("postScriptInput").value =
+            state.currentRequest.post_response_script || "";
+
+        updateUrlPreview();
+        renderCollections();
+    }
+
+    function collectEditorPayload() {
+        const bodyType =
+            document.querySelector('input[name="bodyType"]:checked')?.value || "none";
+        const authType = document.getElementById("authTypeSelect").value;
+        const collectionVal = document.getElementById("reqCollectionSelect").value;
+
+        return {
+            id: state.currentRequest.id,
+            request_id: state.currentRequest.id,
+            collection_id: collectionVal ? Number(collectionVal) : null,
+            name: document.getElementById("reqName").value.trim() || "Untitled Request",
+            method: document.getElementById("reqMethod").value,
+            url: document.getElementById("reqUrl").value,
+            params: readKvTable("params"),
+            headers: readKvTable("headers"),
+            auth_type: authType,
+            auth_config:
+                authType === "bearer"
+                    ? { token: document.getElementById("bearerTokenInput").value }
+                    : authType === "basic"
+                    ? {
+                          username: document.getElementById("basicUserInput").value,
+                          password: document.getElementById("basicPassInput").value,
+                      }
+                    : {},
+            body_type: bodyType,
+            body_raw_format: document.getElementById("bodyRawFormat").value,
+            body_raw: document.getElementById("bodyRawInput").value,
+            body_form: readKvTable("bodyForm"),
+            pre_request_script: document.getElementById("preScriptInput").value,
+            post_response_script: document.getElementById("postScriptInput").value,
+            environment_id: state.workspaceData?.active_environment_id || null,
+        };
+    }
+
+    function getTableContainer(kind) {
+        if (kind === "params") return document.getElementById("paramsTable");
+        if (kind === "headers") return document.getElementById("headersTable");
+        return document.getElementById("bodyFormTable");
+    }
+
+    function renderKvTable(kind, rows) {
+        const container = getTableContainer(kind);
+        container.innerHTML = "";
+        const items = rows.length ? rows : [{ key: "", value: "", enabled: true }];
+        for (const row of items) {
+            appendKvRow(container, row);
+        }
+        updateKvCounts();
+    }
+
+    function appendKvRow(container, row = { key: "", value: "", enabled: true }) {
+        const div = document.createElement("div");
+        div.className = "kv-row";
+        div.innerHTML = `
+            <input type="checkbox" ${row.enabled !== false ? "checked" : ""}>
+            <input type="text" class="kv-key" placeholder="Key" value="${escapeHtml(row.key || "")}">
+            <input type="text" class="kv-val" placeholder="Value (supports {{var}})" value="${escapeHtml(row.value || "")}">
+            <button type="button" class="icon-btn" title="Remove">&times;</button>
+        `;
+        div.querySelector(".icon-btn").addEventListener("click", () => {
+            div.remove();
+            updateKvCounts();
+        });
+        div.querySelector(".kv-key").addEventListener("input", updateKvCounts);
+        container.appendChild(div);
+    }
+
+    window.addKvRow = function (kind) {
+        appendKvRow(getTableContainer(kind));
+        updateKvCounts();
+    };
+
+    function readKvTable(kind) {
+        const rows = [];
+        getTableContainer(kind)
+            .querySelectorAll(".kv-row")
+            .forEach((rowEl) => {
+                const enabled = rowEl.querySelector('input[type="checkbox"]').checked;
+                const key = rowEl.querySelector(".kv-key").value;
+                const value = rowEl.querySelector(".kv-val").value;
+                if (key.trim() || value.trim()) {
+                    rows.push({ key, value, enabled });
+                }
+            });
+        return rows;
+    }
+
+    function updateKvCounts() {
+        const pCount = readKvTable("params").filter((r) => r.enabled).length;
+        const hCount = readKvTable("headers").filter((r) => r.enabled).length;
+        document.getElementById("paramsCount").textContent = pCount ? `(${pCount})` : "";
+        document.getElementById("headersCount").textContent = hCount ? `(${hCount})` : "";
+    }
+
+    function updateMethodColor() {
+        const sel = document.getElementById("reqMethod");
+        sel.className = `method-select method-${sel.value}`;
+    }
+
+    function toggleAuthBoxes() {
+        const val = document.getElementById("authTypeSelect").value;
+        document.getElementById("authNoneBox").classList.toggle("hidden", val !== "none");
+        document.getElementById("authBearerBox").classList.toggle("hidden", val !== "bearer");
+        document.getElementById("authBasicBox").classList.toggle("hidden", val !== "basic");
+    }
+
+    function toggleBodyBoxes() {
+        const val =
+            document.querySelector('input[name="bodyType"]:checked')?.value || "none";
+        document.getElementById("bodyNoneBox").classList.toggle("hidden", val !== "none");
+        document.getElementById("bodyRawBox").classList.toggle("hidden", val !== "raw");
+        document
+            .getElementById("bodyRawFormat")
+            .classList.toggle("hidden", val !== "raw");
+        document
+            .getElementById("btnFormatJsonBody")
+            .classList.toggle("hidden", val !== "raw");
+        document
+            .getElementById("bodyFormBox")
+            .classList.toggle("hidden", val !== "urlencoded" && val !== "formdata");
+    }
+
+    function highlightJson(jsonStr) {
+        const escaped = escapeHtml(jsonStr);
+        return escaped.replace(
+            /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+            function (match) {
+                let cls = "json-number";
+                if (/^"/.test(match)) {
+                    cls = /:$/.test(match) ? "json-key" : "json-string";
+                } else if (/true|false/.test(match)) {
+                    cls = "json-boolean";
+                } else if (/null/.test(match)) {
+                    cls = "json-null";
+                }
+                return `<span class="${cls}">${match}</span>`;
+            }
+        );
+    }
+
+    function renderResponse(res) {
+        state.lastResponse = res;
+        document.getElementById("responsePlaceholder").classList.add("hidden");
+        document.getElementById("responseStats").classList.remove("hidden");
+
+        const statStatus = document.getElementById("statStatus");
+        if (res.error) {
+            statStatus.textContent = "ERROR";
+            statStatus.className = "stat-pill status-err";
+        } else {
+            const code = res.status_code || 0;
+            statStatus.textContent = `${code} ${res.status_text || ""}`.trim();
+            statStatus.className =
+                "stat-pill " +
+                (code >= 200 && code < 300
+                    ? "status-ok"
+                    : code >= 400
+                    ? "status-err"
+                    : "status-warn");
+        }
+
+        document.getElementById("statTime").textContent = `${res.response_time_ms || 0} ms`;
+        const kb = ((res.response_size_bytes || 0) / 1024).toFixed(2);
+        document.getElementById("statSize").textContent = `${kb} KB`;
+        document.getElementById("statFormat").textContent = (
+            res.detected_format || "text"
+        ).toUpperCase();
+
+        // Headers table
+        const tbody = document.querySelector("#respHeadersTable tbody");
+        tbody.innerHTML = "";
+        const respHeaders = res.response_headers || {};
+        const headerKeys = Object.keys(respHeaders);
+        document.getElementById("respHeadersCount").textContent = headerKeys.length
+            ? `(${headerKeys.length})`
+            : "";
+        for (const k of headerKeys) {
+            const tr = document.createElement("tr");
+            tr.innerHTML = `<td><code>${escapeHtml(k)}</code></td><td>${escapeHtml(respHeaders[k])}</td>`;
+            tbody.appendChild(tr);
+        }
+
+        // Script logs
+        const logs = res.script_logs || [];
+        document.getElementById("respLogsCount").textContent = logs.length
+            ? `(${logs.length})`
+            : "";
+        document.getElementById("scriptLogsBox").textContent = logs.length
+            ? logs.join("\n")
+            : "No script output.";
+
+        // Env update indicator
+        const envBadge = document.getElementById("envUpdatedBadge");
+        envBadge.classList.toggle("hidden", !(res.env_updates && res.env_updates.length > 0));
+
+        // Auto pick preview for HTML if desired, or pretty
+        if (res.detected_format === "html") {
+            setResponseViewMode("preview");
+        } else {
+            setResponseViewMode("pretty");
+        }
+    }
+
+    function setResponseViewMode(mode) {
+        state.respViewMode = mode;
+        document.querySelectorAll(".resp-mode-btn").forEach((btn) => {
+            const isTarget = btn.dataset.respMode === mode;
+            btn.classList.toggle("active", isTarget);
+            btn.classList.toggle("btn-secondary", isTarget);
+            btn.classList.toggle("btn-ghost", !isTarget);
+        });
+
+        const codeView = document.getElementById("responseCodeView");
+        const iframe = document.getElementById("responseHtmlFrame");
+        const res = state.lastResponse;
+        if (!res) return;
+
+        if (res.error) {
+            iframe.classList.add("hidden");
+            codeView.classList.remove("hidden");
+            codeView.textContent = `Request Error:\n${res.error}`;
+            return;
+        }
+
+        if (mode === "preview") {
+            codeView.classList.add("hidden");
+            iframe.classList.remove("hidden");
+            iframe.srcdoc = res.response_body || "<p>Empty response</p>";
+        } else if (mode === "raw") {
+            iframe.classList.add("hidden");
+            codeView.classList.remove("hidden");
+            codeView.textContent = res.response_body || "";
+        } else {
+            iframe.classList.add("hidden");
+            codeView.classList.remove("hidden");
+            if (res.detected_format === "json") {
+                codeView.innerHTML = highlightJson(res.pretty_body || res.response_body || "");
+            } else {
+                codeView.textContent = res.pretty_body || res.response_body || "";
+            }
+        }
+    }
+
+    async function sendCurrentRequest() {
+        const btn = document.getElementById("btnSendRequest");
+        btn.disabled = true;
+        btn.textContent = "Sending...";
+        try {
+            const payload = collectEditorPayload();
+            const res = await api(`/api/workspaces/${state.workspaceId}/execute/`, {
+                method: "POST",
+                body: JSON.stringify(payload),
+            });
+            if (res.active_environment && state.workspaceData) {
+                const idx = state.workspaceData.environments.findIndex(
+                    (e) => e.id === res.active_environment.id
+                );
+                if (idx !== -1) {
+                    state.workspaceData.environments[idx] = res.active_environment;
+                }
+                renderEnvironmentsSidebar();
+                updateUrlPreview();
+            }
+            renderResponse(res);
+            // Refresh history silently
+            const refreshed = await api(`/api/workspaces/${state.workspaceId}/state/`);
+            state.workspaceData.history = refreshed.history;
+            renderHistory();
+            if (res.env_updates && res.env_updates.length > 0) {
+                showToast(
+                    `Updated ${res.env_updates.length} variable(s) in workspace environment`
+                );
+            }
+        } catch (err) {
+            showToast(err.message, true);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "Send";
+        }
+    }
+
+    async function saveCurrentRequest() {
+        if (!state.canEdit) return;
+        try {
+            const payload = collectEditorPayload();
+            const res = await api(`/api/workspaces/${state.workspaceId}/requests/save/`, {
+                method: "POST",
+                body: JSON.stringify(payload),
+            });
+            state.currentRequest = res.request;
+            state.currentRequest._initialized = true;
+            await loadWorkspaceState();
+            showToast("Request saved");
+        } catch (err) {
+            showToast(err.message, true);
+        }
+    }
+
+    async function activateEnvironment(envId) {
+        if (!state.canEdit || !envId) return;
+        try {
+            await api(
+                `/api/workspaces/${state.workspaceId}/environments/${envId}/activate/`,
+                { method: "POST" }
+            );
+            state.workspaceData.active_environment_id = Number(envId);
+            renderEnvSelector();
+            renderEnvironmentsSidebar();
+            updateUrlPreview();
+            showToast("Active workspace environment switched");
+        } catch (err) {
+            showToast(err.message, true);
+        }
+    }
+
+    function openEnvModal(envId) {
+        const targetId = envId || state.workspaceData?.active_environment_id;
+        const env = (state.workspaceData?.environments || []).find(
+            (e) => e.id === Number(targetId)
+        );
+        if (!env) {
+            openModal("modalCreateEnv");
+            return;
+        }
+        state.editingEnvId = env.id;
+        document.getElementById("modalEnvName").value = env.name;
+        document.getElementById("modalEnvName").disabled = !state.canEdit;
+        const tbody = document.querySelector("#envVarsTable tbody");
+        tbody.innerHTML = "";
+        for (const v of env.variables || []) {
+            appendEnvVarRow(v);
+        }
+        if ((env.variables || []).length === 0) {
+            appendEnvVarRow({ key: "base_url", value: "", enabled: true, is_secret: false });
+        }
+        openModal("modalEditEnv");
+    }
+
+    function appendEnvVarRow(v = { key: "", value: "", enabled: true, is_secret: false }) {
+        const tbody = document.querySelector("#envVarsTable tbody");
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td><input type="checkbox" class="ev-enabled" ${v.enabled !== false ? "checked" : ""} ${!state.canEdit ? "disabled" : ""}></td>
+            <td><input type="text" class="text-input ev-key" placeholder="e.g. base_url" value="${escapeHtml(v.key || "")}" ${!state.canEdit ? "disabled" : ""}></td>
+            <td><input type="text" class="text-input ev-val" placeholder="Value" value="${escapeHtml(v.value || "")}" ${!state.canEdit ? "disabled" : ""}></td>
+            <td style="text-align:center;"><input type="checkbox" class="ev-secret" ${v.is_secret ? "checked" : ""} ${!state.canEdit ? "disabled" : ""}></td>
+            <td>${state.canEdit ? `<button type="button" class="icon-btn">&times;</button>` : ""}</td>
+        `;
+        const delBtn = tr.querySelector(".icon-btn");
+        if (delBtn) delBtn.addEventListener("click", () => tr.remove());
+        tbody.appendChild(tr);
+    }
+
+    async function saveEnvModal() {
+        if (!state.canEdit || !state.editingEnvId) return;
+        const variables = [];
+        document.querySelectorAll("#envVarsTable tbody tr").forEach((tr) => {
+            const key = tr.querySelector(".ev-key").value.trim();
+            if (!key) return;
+            variables.push({
+                enabled: tr.querySelector(".ev-enabled").checked,
+                key,
+                value: tr.querySelector(".ev-val").value,
+                is_secret: tr.querySelector(".ev-secret").checked,
+            });
+        });
+        try {
+            const name = document.getElementById("modalEnvName").value.trim();
+            await api(
+                `/api/workspaces/${state.workspaceId}/environments/${state.editingEnvId}/variables/save/`,
+                {
+                    method: "POST",
+                    body: JSON.stringify({ name, variables }),
+                }
+            );
+            closeModal("modalEditEnv");
+            await loadWorkspaceState();
+            showToast("Workspace environment saved");
+        } catch (err) {
+            showToast(err.message, true);
+        }
+    }
+
+    async function openShareModal() {
+        renderMembersTable(state.workspaceData?.members || []);
+        openModal("modalShareWorkspace");
+    }
+
+    function renderMembersTable(members) {
+        const tbody = document.querySelector("#membersTable tbody");
+        tbody.innerHTML = "";
+        for (const m of members) {
+            const tr = document.createElement("tr");
+            let roleCell = `<span class="role-badge role-${m.role}">${m.role.toUpperCase()}</span>`;
+            let actionCell = `<span class="muted-text">-</span>`;
+
+            if (!m.is_owner && state.isOwner) {
+                roleCell = `
+                    <select class="select-dark select-xs member-role-sel">
+                        <option value="edit" ${m.role === "edit" ? "selected" : ""}>Edit</option>
+                        <option value="view" ${m.role === "view" ? "selected" : ""}>View</option>
+                    </select>
+                `;
+                actionCell = `<button type="button" class="btn btn-xs btn-danger-ghost btn-remove-member">Remove</button>`;
+            }
+
+            tr.innerHTML = `
+                <td><strong>${escapeHtml(m.username)}</strong></td>
+                <td>${escapeHtml(m.email || "-")}</td>
+                <td>${roleCell}</td>
+                <td>${actionCell}</td>
+            `;
+
+            const roleSel = tr.querySelector(".member-role-sel");
+            if (roleSel) {
+                roleSel.addEventListener("change", async () => {
+                    try {
+                        const res = await api(
+                            `/api/workspaces/${state.workspaceId}/members/${m.id}/update/`,
+                            {
+                                method: "POST",
+                                body: JSON.stringify({ role: roleSel.value }),
+                            }
+                        );
+                        state.workspaceData.members = res.members;
+                        showToast(`Updated ${m.username} to ${roleSel.value}`);
+                    } catch (err) {
+                        showToast(err.message, true);
+                    }
+                });
+            }
+
+            const remBtn = tr.querySelector(".btn-remove-member");
+            if (remBtn) {
+                remBtn.addEventListener("click", async () => {
+                    try {
+                        const res = await api(
+                            `/api/workspaces/${state.workspaceId}/members/${m.id}/remove/`,
+                            { method: "POST" }
+                        );
+                        state.workspaceData.members = res.members;
+                        renderMembersTable(res.members);
+                        showToast(`Removed ${m.username}`);
+                    } catch (err) {
+                        showToast(err.message, true);
+                    }
+                });
+            }
+
+            tbody.appendChild(tr);
+        }
+    }
+
+    window.insertSnippet = function (phase, kind) {
+        const el =
+            phase === "pre"
+                ? document.getElementById("preScriptInput")
+                : document.getElementById("postScriptInput");
+        const snippets = {
+            get_base:
+                'const baseUrl = pm.environment.get("base_url");\nconsole.log("Using base_url:", baseUrl);\n',
+            set_var:
+                'pm.environment.set("request_ts", str(int(time.time())));\n',
+            add_header:
+                'pm.request.headers.add({"key": "X-Client-Time", "value": str(int(time.time()))});\n',
+            save_token:
+                'const res = pm.response.json();\nconst token = res && (res.token || (res.data && (res.data.token || res.data.access_token)));\nif (token) {\n    pm.environment.set("auth_token", token);\n    console.log("Saved auth_token in workspace env!");\n}\n',
+            test_200:
+                'pm.test("Status code is 200", lambda: pm.expect(pm.response.code).to.eql(200))\n',
+        };
+        const text = snippets[kind] || "";
+        el.value = (el.value ? el.value.trimEnd() + "\n" : "") + text;
+    };
+
+    function openModal(id) {
+        document.getElementById(id).classList.remove("hidden");
+    }
+
+    function closeModal(id) {
+        document.getElementById(id).classList.add("hidden");
+    }
+
+    function bindEvents() {
+        // Sidebar tabs
+        document.querySelectorAll("[data-sidebar-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                document
+                    .querySelectorAll("[data-sidebar-tab]")
+                    .forEach((b) => b.classList.remove("active"));
+                document
+                    .querySelectorAll(".sidebar-panel")
+                    .forEach((p) => p.classList.remove("active"));
+                btn.classList.add("active");
+                document
+                    .getElementById(`sidebar-${btn.dataset.sidebarTab}`)
+                    .classList.add("active");
+            });
+        });
+
+        // Request tabs
+        document.querySelectorAll("[data-req-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                document
+                    .querySelectorAll("[data-req-tab]")
+                    .forEach((b) => b.classList.remove("active"));
+                document
+                    .querySelectorAll(".request-editor .tab-panel")
+                    .forEach((p) => p.classList.remove("active"));
+                btn.classList.add("active");
+                document
+                    .getElementById(`req-tab-${btn.dataset.reqTab}`)
+                    .classList.add("active");
+            });
+        });
+
+        // Response tabs
+        document.querySelectorAll("[data-resp-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                document
+                    .querySelectorAll("[data-resp-tab]")
+                    .forEach((b) => b.classList.remove("active"));
+                document
+                    .querySelectorAll(".response-panels .tab-panel")
+                    .forEach((p) => p.classList.remove("active"));
+                btn.classList.add("active");
+                document
+                    .getElementById(`resp-tab-${btn.dataset.respTab}`)
+                    .classList.add("active");
+            });
+        });
+
+        // Response mode buttons
+        document.querySelectorAll(".resp-mode-btn").forEach((btn) => {
+            btn.addEventListener("click", () =>
+                setResponseViewMode(btn.dataset.respMode)
+            );
+        });
+
+        // Modal close buttons
+        document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+            btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+        });
+
+        document
+            .getElementById("workspaceSelect")
+            .addEventListener("change", (e) => {
+                window.location.href = `/workspaces/${e.target.value}/`;
+            });
+
+        document
+            .getElementById("btnNewWorkspace")
+            .addEventListener("click", () => openModal("modalCreateWorkspace"));
+
+        document
+            .getElementById("btnConfirmCreateWorkspace")
+            .addEventListener("click", async () => {
+                const name = document.getElementById("newWorkspaceName").value.trim();
+                const description = document
+                    .getElementById("newWorkspaceDesc")
+                    .value.trim();
+                if (!name) return showToast("Workspace name is required", true);
+                try {
+                    const res = await api("/api/workspaces/create/", {
+                        method: "POST",
+                        body: JSON.stringify({ name, description }),
+                    });
+                    window.location.href = `/workspaces/${res.workspace.id}/`;
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+
+        document
+            .getElementById("btnShareWorkspace")
+            .addEventListener("click", openShareModal);
+
+        const btnInvite = document.getElementById("btnInviteMember");
+        if (btnInvite) {
+            btnInvite.addEventListener("click", async () => {
+                const identifier = document
+                    .getElementById("shareUserInput")
+                    .value.trim();
+                const role = document.getElementById("shareRoleSelect").value;
+                const fb = document.getElementById("shareFeedback");
+                fb.classList.add("hidden");
+                try {
+                    const res = await api(
+                        `/api/workspaces/${state.workspaceId}/members/add/`,
+                        {
+                            method: "POST",
+                            body: JSON.stringify({ identifier, role }),
+                        }
+                    );
+                    state.workspaceData.members = res.members;
+                    renderMembersTable(res.members);
+                    document.getElementById("shareUserInput").value = "";
+                    fb.textContent = `Shared workspace with ${identifier} (${role}).`;
+                    fb.classList.remove("is-error", "hidden");
+                } catch (err) {
+                    fb.textContent = err.message;
+                    fb.classList.add("is-error");
+                    fb.classList.remove("hidden");
+                }
+            });
+        }
+
+        document
+            .getElementById("activeEnvSelect")
+            .addEventListener("change", (e) => activateEnvironment(e.target.value));
+
+        document
+            .getElementById("btnManageEnv")
+            .addEventListener("click", () => openEnvModal());
+
+        document
+            .getElementById("btnAddEnvVarRow")
+            .addEventListener("click", () => appendEnvVarRow());
+
+        document
+            .getElementById("btnSaveEnvVars")
+            .addEventListener("click", saveEnvModal);
+
+        document
+            .getElementById("btnDeleteEnv")
+            .addEventListener("click", async () => {
+                if (!state.canEdit || !state.editingEnvId) return;
+                if (!confirm("Delete this workspace environment?")) return;
+                try {
+                    await api(
+                        `/api/workspaces/${state.workspaceId}/environments/${state.editingEnvId}/delete/`,
+                        { method: "POST" }
+                    );
+                    closeModal("modalEditEnv");
+                    await loadWorkspaceState();
+                    showToast("Environment deleted");
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+
+        document
+            .getElementById("btnCreateEnvSidebar")
+            .addEventListener("click", () => openModal("modalCreateEnv"));
+
+        document
+            .getElementById("btnConfirmCreateEnv")
+            .addEventListener("click", async () => {
+                const name = document.getElementById("newEnvName").value.trim();
+                const baseUrl = document
+                    .getElementById("newEnvBaseUrl")
+                    .value.trim();
+                if (!name) return showToast("Environment name is required", true);
+                try {
+                    await api(
+                        `/api/workspaces/${state.workspaceId}/environments/create/`,
+                        {
+                            method: "POST",
+                            body: JSON.stringify({ name, base_url: baseUrl }),
+                        }
+                    );
+                    document.getElementById("newEnvName").value = "";
+                    closeModal("modalCreateEnv");
+                    await loadWorkspaceState();
+                    showToast("Environment created");
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+
+        document
+            .getElementById("btnNewCollection")
+            .addEventListener("click", () => openModal("modalCreateCollection"));
+
+        document
+            .getElementById("btnImportCollection")
+            .addEventListener("click", () => {
+                document.getElementById("importFileInput").value = "";
+                document.getElementById("importRawJsonInput").value = "";
+                document.getElementById("importFeedback").classList.add("hidden");
+                openModal("modalImportCollection");
+            });
+
+        document
+            .getElementById("btnConfirmImportCollection")
+            .addEventListener("click", async () => {
+                const fileInput = document.getElementById("importFileInput");
+                const rawJson = document.getElementById("importRawJsonInput").value.trim();
+                const fb = document.getElementById("importFeedback");
+                const btn = document.getElementById("btnConfirmImportCollection");
+                fb.classList.add("hidden");
+
+                if (!fileInput.files.length && !rawJson) {
+                    fb.textContent = "Please choose a JSON file or paste collection JSON.";
+                    fb.classList.add("is-error");
+                    fb.classList.remove("hidden");
+                    return;
+                }
+
+                btn.disabled = true;
+                btn.textContent = "Importing...";
+                try {
+                    let res;
+                    if (fileInput.files.length > 0) {
+                        const fd = new FormData();
+                        fd.append("file", fileInput.files[0]);
+                        const rawRes = await fetch(
+                            `/api/workspaces/${state.workspaceId}/import/`,
+                            {
+                                method: "POST",
+                                headers: { "X-CSRFToken": BOOT.csrfToken },
+                                body: fd,
+                            }
+                        );
+                        res = await rawRes.json().catch(() => ({}));
+                        if (!rawRes.ok) {
+                            throw new Error(res.error || `Import failed (${rawRes.status})`);
+                        }
+                    } else {
+                        res = await api(`/api/workspaces/${state.workspaceId}/import/`, {
+                            method: "POST",
+                            body: JSON.stringify({ raw_json: rawJson }),
+                        });
+                    }
+
+                    closeModal("modalImportCollection");
+                    await loadWorkspaceState();
+                    showToast(
+                        `Imported ${res.collections_created} folders, ${res.requests_created} requests (${res.variables_added} env vars added)`
+                    );
+                } catch (err) {
+                    fb.textContent = err.message;
+                    fb.classList.add("is-error");
+                    fb.classList.remove("hidden");
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = "Import into Workspace";
+                }
+            });
+
+        document
+            .getElementById("collectionSearchInput")
+            .addEventListener("input", (e) => {
+                state.searchQuery = e.target.value;
+                renderCollections();
+            });
+
+        document
+            .getElementById("btnConfirmCreateCollection")
+            .addEventListener("click", async () => {
+                const name = document.getElementById("newCollectionName").value.trim();
+                if (!name) return showToast("Collection name is required", true);
+                try {
+                    await api(
+                        `/api/workspaces/${state.workspaceId}/collections/create/`,
+                        {
+                            method: "POST",
+                            body: JSON.stringify({ name }),
+                        }
+                    );
+                    document.getElementById("newCollectionName").value = "";
+                    closeModal("modalCreateCollection");
+                    await loadWorkspaceState();
+                    showToast("Collection created");
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+
+        document.getElementById("btnNewRequest").addEventListener("click", () => {
+            const firstCol = (state.workspaceData?.collections || [])[0];
+            const fresh = defaultRequest();
+            fresh.collection_id = firstCol ? firstCol.id : null;
+            loadRequestIntoEditor(fresh);
+        });
+
+        document
+            .getElementById("btnSaveRequest")
+            .addEventListener("click", saveCurrentRequest);
+
+        document
+            .getElementById("btnSendRequest")
+            .addEventListener("click", sendCurrentRequest);
+
+        document.getElementById("reqUrl").addEventListener("input", updateUrlPreview);
+        document.getElementById("reqMethod").addEventListener("change", updateMethodColor);
+        document
+            .getElementById("authTypeSelect")
+            .addEventListener("change", toggleAuthBoxes);
+
+        document.getElementById("btnUseEnvToken").addEventListener("click", () => {
+            document.getElementById("bearerTokenInput").value = "{{auth_token}}";
+        });
+
+        document.querySelectorAll('input[name="bodyType"]').forEach((r) => {
+            r.addEventListener("change", toggleBodyBoxes);
+        });
+
+        document.getElementById("btnFormatJsonBody").addEventListener("click", () => {
+            const el = document.getElementById("bodyRawInput");
+            try {
+                // Strip // and /* */ comments outside strings before formatting
+                const stripped = el.value.replace(
+                    /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+                    (m) => (m.startsWith('"') ? m : "")
+                ).replace(/,\s*([}\]])/g, "$1");
+                el.value = JSON.stringify(JSON.parse(stripped), null, 2);
+            } catch {
+                showToast("Body is not valid JSON", true);
+            }
+        });
+
+        document.getElementById("btnCopyResponse").addEventListener("click", async () => {
+            if (!state.lastResponse) return;
+            try {
+                await navigator.clipboard.writeText(
+                    state.lastResponse.pretty_body || state.lastResponse.response_body || ""
+                );
+                showToast("Response copied");
+            } catch {
+                showToast("Copy failed", true);
+            }
+        });
+
+        document
+            .getElementById("btnClearHistory")
+            .addEventListener("click", async () => {
+                if (!state.canEdit) return;
+                await api(`/api/workspaces/${state.workspaceId}/history/clear/`, {
+                    method: "POST",
+                });
+                await loadWorkspaceState();
+                showToast("History cleared");
+            });
+
+        // Ctrl+Enter / Cmd+Enter to send
+        document.getElementById("reqUrl").addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                sendCurrentRequest();
+            }
+        });
+    }
+
+    bindEvents();
+    loadWorkspaceState().catch((err) => showToast(err.message, true));
+})();

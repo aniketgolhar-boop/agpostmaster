@@ -1,0 +1,48 @@
+# PostClone — Postman Clone in Python & Django
+
+A full-featured Postman clone built with Python & Django supporting user authentication, collaborative team workspaces with `edit` / `view` permissions, HTTP/HTTPS requests, JSON/HTML response rendering, workspace-isolated environments (`base_url`, `auth_token`), and dynamic Pre-request / Post-response scripts.
+
+## Features Implemented
+
+1. **User Authentication**: Sign up, Sign in, and Logout (`django.contrib.auth`). Each new user automatically receives a personal starter workspace.
+2. **Workspace Sharing (`edit` / `view` permissions)**:
+   - Share any owned workspace with multiple registered users by username or email.
+   - Assign `edit` (can create/modify/delete collections, requests, environments, and persist script env updates) or `view` (read-only access; can inspect and test-send requests without mutating saved requests or workspace environments).
+3. **HTTP/HTTPS Client**:
+   - Methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`.
+   - Query Params, Headers, Bearer Token (`{{auth_token}}`), Basic Auth, and Payloads (`none`, `raw` JSON/HTML/XML/Text, `x-www-form-urlencoded`, `form-data`).
+   - Response Viewer with status badge, timing (ms), size (KB), Headers table, JSON pretty-printing & syntax highlighting, and HTML rendered preview (`iframe` sandbox) + raw source.
+4. **Environment Variables (`base_url`, `auth_token`, etc.)**:
+   - Create and switch environments per workspace.
+   - Interpolate `{{variable}}` anywhere in URLs, params, headers, auth tokens, and bodies.
+5. **Pre-request & Post-response Scripts**:
+   - Dynamically read and update environment variables (e.g. saving `auth_token` from a login JSON response).
+   - Supports Python syntax natively as well as common Postman JS patterns (`const`/`let`/`var`, `//` comments, `if (...) { ... }`, `pm.environment.get/set`, `pm.response.json()`, `console.log()`).
+6. **Strict Workspace Isolation**:
+   - Every environment, variable, pre/post script execution, collection, and history entry is scoped strictly to its workspace. Scripts and `{{variables}}` in Workspace A cannot read or modify environments in Workspace B.
+
+## Setup & Run Instructions
+
+```powershell
+# 1. Create and activate a virtual environment (recommended)
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Apply database migrations
+python manage.py migrate
+
+# 4. Start the development server (binds to 0.0.0.0:8000 for IPv4 / LAN access)
+python manage.py runserver
+```
+
+Then open `http://127.0.0.1:8000/` or your machine's `ipconfig` IPv4 address (e.g. `http://192.168.1.61:8000/`) in your browser, register an account, and start using the starter collection or create your own workspaces.
+
+### Accessing from Other Devices on Your LAN (IPv4)
+- `manage.py` automatically defaults `runserver` to `0.0.0.0:8000` (or run `start_server.bat`).
+- If another PC/phone on the same Wi-Fi cannot reach `http://<your-ipv4>:8000/`, allow TCP port `8000` in Windows Defender Firewall (PowerShell as Administrator):
+  ```powershell
+  New-NetFirewallRule -DisplayName "Django PostClone 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
+  ```
