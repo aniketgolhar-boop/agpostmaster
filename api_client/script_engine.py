@@ -268,6 +268,8 @@ class PMContext:
     def __init__(self, env_proxy, request_proxy, response_proxy, logs):
         self.environment = env_proxy
         self.variables = env_proxy
+        self.collectionVariables = env_proxy
+        self.globals = env_proxy
         self.request = request_proxy
         self.response = response_proxy
         self._logs = logs
@@ -284,7 +286,7 @@ class PMContext:
 
 
 _JS_HINTS_RE = re.compile(
-    r"(^|\s)(const|let|var)\s+|export\s*\{|//|/\*|===|!==|\b(true|false|null)\b|\b(if|else\s+if|while)\s*\([^)]*\)\s*\{|else\s*\{"
+    r"(^|\s)(const|let|var)\s+|export\s*\{|//|/\*|===|!==|\b(true|false|null)\b|\b(if|else\s+if|while)\s*\([^)]*\)\s*\{|(else|try|finally)\s*\{"
 )
 
 
@@ -404,9 +406,27 @@ def _convert_js_blocks_to_python(source):
 
     masked = mask_strings(source)
 
-    # Convert `else if (...) {` -> `elif ...:` and `if (...) {` -> `if ...:`
-    # and `else {` -> `else:` using a character scanner that tracks parentheses and braces.
+    # Convert `else if (...) {` -> `elif ...:`, `if (...) {` -> `if ...:`,
+    # single-line `if (...) stmt`, `else {`, `try {`, `catch (e) {`, and `finally {`.
     out = []
+
+    def mark_block_non_empty():
+        for entry in reversed(block_stack):
+            if entry["type"] == "BLOCK":
+                entry["has_code"] = True
+                break
+
+    def open_block(header_line, next_pos):
+        nonlocal indent, i
+        mark_block_non_empty()
+        out.append(header_line + "\n")
+        indent += 1
+        block_stack.append({"type": "BLOCK", "has_code": False})
+        out.append(current_indent())
+        i = next_pos
+        while i < len(masked) and masked[i] in (" ", "\t", "\r", "\n"):
+            i += 1
+
     while i < len(masked):
         ch = masked[i]
 
@@ -419,10 +439,12 @@ def _convert_js_blocks_to_python(source):
             i = end
             continue
 
-        # Check for `else if (` or `if (`
         m_elseif = re.match(r"\belse\s+if\s*\(", masked[i:])
         m_if = re.match(r"\bif\s*\(", masked[i:]) if not m_elseif else None
         m_else = re.match(r"\belse\s*\{", masked[i:]) if not m_elseif else None
+        m_try = re.match(r"\btry\s*\{", masked[i:])
+        m_catch = re.match(r"\bcatch(?:\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\))?\s*\{", masked[i:])
+        m_finally = re.match(r"\bfinally\s*\{", masked[i:])
 
         if m_elseif or m_if:
             kw = "elif" if m_elseif else "if"
@@ -439,36 +461,53 @@ def _convert_js_blocks_to_python(source):
             rest = masked[j:].lstrip(" \t")
             if rest.startswith("{"):
                 brace_pos = masked.find("{", j)
-                out.append(f"{kw} {cond}:\n")
-                indent += 1
-                block_stack.append("BLOCK")
-                out.append(current_indent())
-                i = brace_pos + 1
-                # Skip immediate whitespace/newline after {
-                while i < len(masked) and masked[i] in (" ", "\t", "\r", "\n"):
-                    i += 1
+                open_block(f"{kw} {cond}:", brace_pos + 1)
+                continue
+            # Single-line braceless `if (cond) stmt`
+            eol = masked.find("\n", j)
+            if eol == -1:
+                eol = len(masked)
+            inline_stmt = masked[j:eol].strip()
+            if inline_stmt and not inline_stmt.startswith(":"):
+                mark_block_non_empty()
+                out.append(f"{kw} {cond}: {inline_stmt}")
+                i = eol
                 continue
 
         if m_else:
             brace_pos = i + m_else.end() - 1
-            out.append("else:\n")
-            indent += 1
-            block_stack.append("BLOCK")
-            out.append(current_indent())
-            i = brace_pos + 1
-            while i < len(masked) and masked[i] in (" ", "\t", "\r", "\n"):
-                i += 1
+            open_block("else:", brace_pos + 1)
+            continue
+
+        if m_try:
+            brace_pos = i + m_try.end() - 1
+            open_block("try:", brace_pos + 1)
+            continue
+
+        if m_catch:
+            err_var = m_catch.group(1)
+            header = f"except Exception as {err_var}:" if err_var else "except Exception:"
+            brace_pos = i + m_catch.end() - 1
+            open_block(header, brace_pos + 1)
+            continue
+
+        if m_finally:
+            brace_pos = i + m_finally.end() - 1
+            open_block("finally:", brace_pos + 1)
             continue
 
         if ch == "{":
-            block_stack.append("DICT")
+            mark_block_non_empty()
+            block_stack.append({"type": "DICT", "has_code": True})
             out.append("{")
             i += 1
             continue
 
         if ch == "}":
-            if block_stack and block_stack[-1] == "BLOCK":
-                block_stack.pop()
+            if block_stack and block_stack[-1]["type"] == "BLOCK":
+                blk = block_stack.pop()
+                if not blk["has_code"]:
+                    out.append("pass")
                 indent = max(0, indent - 1)
                 out.append("\n" + current_indent())
                 i += 1
@@ -488,6 +527,8 @@ def _convert_js_blocks_to_python(source):
                 i += 1
             continue
 
+        if ch not in (" ", "\t", "\r"):
+            mark_block_non_empty()
         out.append(ch)
         i += 1
 
@@ -562,6 +603,10 @@ def run_script(
         "round": round,
         "any": any,
         "all": all,
+        "String": str,
+        "Number": float,
+        "Boolean": bool,
+        "Exception": Exception,
         "print": lambda *a, **kw: console.log(*a),
     }
 
