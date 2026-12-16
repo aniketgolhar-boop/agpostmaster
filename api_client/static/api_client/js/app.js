@@ -2047,62 +2047,62 @@
 
     async function purchaseSubscriptionPlan(planType) {
         const fb = document.getElementById("subFeedback");
-        const payMethod = document.getElementById("subPayMethod")?.value || "upi";
-        const txnRef = document.getElementById("subTxnRef")?.value.trim() || "";
         if (fb) fb.classList.add("hidden");
 
         try {
             const res = await api("/api/subscription/checkout/", {
                 method: "POST",
-                body: JSON.stringify({
-                    plan_type: planType,
-                    payment_method: payMethod,
-                    transaction_ref: txnRef,
-                }),
+                body: JSON.stringify({ plan_type: planType }),
             });
 
-            if (res.mode === "razorpay") {
-                await loadRazorpayCheckoutScript();
-                const rzp = new window.Razorpay({
-                    key: res.key_id,
-                    amount: res.amount_paise,
-                    currency: res.currency || "INR",
-                    name: "AGPostMAster",
-                    description:
-                        planType === "daily"
-                            ? "Daily Unlimited Pass (Valid until 23:59:59 IST)"
-                            : "1 Month Unlimited Plan",
-                    order_id: res.order_id,
-                    handler: async function (response) {
+            if (res.mode !== "razorpay" || !res.order_id) {
+                throw new Error("Payment gateway did not return a valid Razorpay order.");
+            }
+
+            await loadRazorpayCheckoutScript();
+            const rzp = new window.Razorpay({
+                key: res.key_id,
+                amount: res.amount_paise,
+                currency: res.currency || "INR",
+                name: "AGPostMAster",
+                description:
+                    planType === "daily"
+                        ? "Daily Unlimited Pass (Valid until 23:59:59 IST)"
+                        : "1 Month Unlimited Plan",
+                order_id: res.order_id,
+                handler: async function (response) {
+                    try {
                         const verified = await api("/api/subscription/verify/", {
                             method: "POST",
                             body: JSON.stringify({
-                                plan_type: planType,
                                 razorpay_order_id: response.razorpay_order_id,
                                 razorpay_payment_id: response.razorpay_payment_id,
                                 razorpay_signature: response.razorpay_signature,
                             }),
                         });
                         updateSubscriptionUi(verified.subscription);
-                        showToast("Subscription activated!");
+                        showToast("Payment verified & subscription activated!");
                         closeModal("modalSubscription");
-                    },
-                });
-                rzp.open();
-                return;
-            }
-
-            if (res.subscription) {
-                updateSubscriptionUi(res.subscription);
-            }
-            if (fb) {
-                fb.textContent =
-                    planType === "daily"
-                        ? "₹5 Daily Pass activated! Unlimited access until today 23:59:59 IST."
-                        : "₹100 Monthly Plan activated! Unlimited access for 30 days.";
-                fb.classList.remove("is-error", "hidden");
-            }
-            showToast("Plan activated successfully!");
+                    } catch (verifyErr) {
+                        if (fb) {
+                            fb.textContent = verifyErr.message;
+                            fb.classList.add("is-error");
+                            fb.classList.remove("hidden");
+                        }
+                        showToast(verifyErr.message, true);
+                    }
+                },
+            });
+            rzp.on("payment.failed", function (resp) {
+                const reason = resp?.error?.description || "Payment failed or cancelled.";
+                if (fb) {
+                    fb.textContent = reason;
+                    fb.classList.add("is-error");
+                    fb.classList.remove("hidden");
+                }
+                showToast(reason, true);
+            });
+            rzp.open();
         } catch (err) {
             if (fb) {
                 fb.textContent = err.message;

@@ -62,3 +62,8 @@ Render's container filesystem resets on every GitHub push, so `db.sqlite3` insid
   1. Attach a Render Disk mounted at `/var/data`.
   2. In Render **Environment**, set `SQLITE_DB_PATH=/var/data/db.sqlite3`.
 
+### Razorpay Payment Configuration (Subscriptions)
+Users get **1 hour/day free**, then must complete a verified Razorpay payment for **₹5/day (until 23:59:59 IST)** or **₹100/month (30 days)**:
+- **Local:** Copy `.env.example` to `.env` in the project root and set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (loaded automatically by `postman_project/settings.py`).
+- **Render:** Add `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` under Web Service -> **Environment**.
+

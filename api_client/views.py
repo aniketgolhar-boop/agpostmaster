@@ -34,10 +34,9 @@ from .permissions import (
     is_workspace_owner,
 )
 from .subscriptions import (
-    activate_subscription_plan,
     create_razorpay_order,
     get_subscription_status,
-    verify_razorpay_signature,
+    verify_and_activate_razorpay_payment,
 )
 
 
@@ -953,26 +952,25 @@ def api_subscription_checkout(request):
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
     plan_type = (data.get("plan_type") or "").strip().lower()
-    payment_method = (data.get("payment_method") or "upi").strip().lower()
-    transaction_ref = (data.get("transaction_ref") or "").strip()
 
     try:
         sub_status = get_subscription_status(request.user, record_heartbeat=False)
-        if sub_status["razorpay_enabled"]:
-            order = create_razorpay_order(request.user, plan_type)
-            return JsonResponse(order)
-
-        updated = activate_subscription_plan(
-            user=request.user,
-            plan_type=plan_type,
-            payment_method=payment_method,
-            transaction_ref=transaction_ref,
-        )
-        return JsonResponse({"mode": "instant", "ok": True, "subscription": updated})
+        if not sub_status["razorpay_enabled"]:
+            return JsonResponse(
+                {
+                    "error": (
+                        "Razorpay payment gateway is not configured. "
+                        "Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env or Render Environment."
+                    )
+                },
+                status=503,
+            )
+        order = create_razorpay_order(request.user, plan_type)
+        return JsonResponse(order)
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except Exception as exc:
-        return JsonResponse({"error": f"Payment error: {exc}"}, status=400)
+        return JsonResponse({"error": f"Payment gateway error: {exc}"}, status=400)
 
 
 @login_required
@@ -981,20 +979,16 @@ def api_subscription_verify(request):
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
-    plan_type = (data.get("plan_type") or "").strip().lower()
-    order_id = data.get("razorpay_order_id") or ""
-    payment_id = data.get("razorpay_payment_id") or ""
-    signature = data.get("razorpay_signature") or ""
-
-    if not verify_razorpay_signature(order_id, payment_id, signature):
-        return JsonResponse({"error": "Payment signature verification failed."}, status=400)
+    order_id = (data.get("razorpay_order_id") or "").strip()
+    payment_id = (data.get("razorpay_payment_id") or "").strip()
+    signature = (data.get("razorpay_signature") or "").strip()
 
     try:
-        updated = activate_subscription_plan(
+        updated = verify_and_activate_razorpay_payment(
             user=request.user,
-            plan_type=plan_type,
-            payment_method="razorpay",
-            transaction_ref=payment_id,
+            order_id=order_id,
+            payment_id=payment_id,
+            signature=signature,
         )
         return JsonResponse({"ok": True, "subscription": updated})
     except ValueError as exc:

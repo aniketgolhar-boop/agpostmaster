@@ -22,6 +22,17 @@ MONTHLY_PLAN_DAYS = 30
 HEARTBEAT_MAX_STEP_SECONDS = 120
 
 
+def _get_razorpay_credentials():
+    key_id = (
+        getattr(settings, "RAZORPAY_KEY_ID", "") or os.environ.get("RAZORPAY_KEY_ID", "")
+    ).strip()
+    key_secret = (
+        getattr(settings, "RAZORPAY_KEY_SECRET", "")
+        or os.environ.get("RAZORPAY_KEY_SECRET", "")
+    ).strip()
+    return key_id, key_secret
+
+
 def _get_sub_tz():
     tz_name = getattr(settings, "SUBSCRIPTION_TIMEZONE", "Asia/Kolkata")
     try:
@@ -140,9 +151,7 @@ def get_subscription_status(user, record_heartbeat=False):
         "remaining_seconds": remaining_seconds,
         "plan_expires_at": sub.plan_expires_at.isoformat() if sub.plan_expires_at else None,
         "plan_expires_display": expires_display,
-        "razorpay_enabled": bool(
-            os.environ.get("RAZORPAY_KEY_ID") and os.environ.get("RAZORPAY_KEY_SECRET")
-        ),
+        "razorpay_enabled": all(_get_razorpay_credentials()),
         "plans": _plan_catalog(),
         "payments": payments,
     }
@@ -217,11 +226,16 @@ def activate_subscription_plan(user, plan_type, payment_method="upi", transactio
     return get_subscription_status(user, record_heartbeat=False)
 
 
+@transaction.atomic
 def create_razorpay_order(user, plan_type):
-    """Create a Razorpay order when RAZORPAY_KEY_ID & RAZORPAY_KEY_SECRET are configured."""
-    key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
-    amount_inr, _, _ = compute_plan_pricing_and_expiry(plan_type)
+    """Create a Razorpay order and record a pending payment entry (never activates early)."""
+    key_id, key_secret = _get_razorpay_credentials()
+    if not key_id or not key_secret:
+        raise ValueError(
+            "Razorpay keys are not configured. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to .env or Render Environment."
+        )
+
+    amount_inr, valid_from, valid_until = compute_plan_pricing_and_expiry(plan_type)
 
     payload = json.dumps(
         {
@@ -245,10 +259,22 @@ def create_razorpay_order(user, plan_type):
     with urllib.request.urlopen(req, timeout=15) as resp:
         order_data = json.loads(resp.read().decode("utf-8"))
 
+    order_id = order_data["id"]
+    SubscriptionPayment.objects.create(
+        user=user,
+        plan_type=plan_type,
+        amount_inr=amount_inr,
+        payment_method="razorpay",
+        transaction_ref=order_id,
+        status=SubscriptionPayment.STATUS_PENDING,
+        valid_from=valid_from,
+        valid_until=valid_until,
+    )
+
     return {
         "mode": "razorpay",
         "key_id": key_id,
-        "order_id": order_data["id"],
+        "order_id": order_id,
         "amount_paise": order_data["amount"],
         "currency": order_data.get("currency", "INR"),
         "plan_type": plan_type,
@@ -257,9 +283,71 @@ def create_razorpay_order(user, plan_type):
 
 
 def verify_razorpay_signature(order_id, payment_id, signature):
-    key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
-    if not key_secret:
+    _, key_secret = _get_razorpay_credentials()
+    if not key_secret or not order_id or not payment_id or not signature:
         return False
     msg = f"{order_id}|{payment_id}".encode("utf-8")
     expected = hmac.new(key_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature or "")
+    return hmac.compare_digest(expected, signature)
+
+
+@transaction.atomic
+def verify_and_activate_razorpay_payment(user, order_id, payment_id, signature):
+    """Verify Razorpay signature against a pending server order before activating access."""
+    if not verify_razorpay_signature(order_id, payment_id, signature):
+        raise ValueError("Payment signature verification failed.")
+
+    if SubscriptionPayment.objects.filter(
+        transaction_ref=payment_id, status=SubscriptionPayment.STATUS_PAID
+    ).exists():
+        raise ValueError("This payment has already been processed.")
+
+    pending_payment = (
+        SubscriptionPayment.objects.select_for_update()
+        .filter(
+            user=user,
+            transaction_ref=order_id,
+            status=SubscriptionPayment.STATUS_PENDING,
+        )
+        .first()
+    )
+    if pending_payment is None:
+        raise ValueError("Pending Razorpay order not found for this user.")
+
+    tz = _get_sub_tz()
+    today = timezone.now().astimezone(tz).date()
+    sub, _ = UserSubscription.objects.select_for_update().get_or_create(
+        user=user,
+        defaults={
+            "plan_type": UserSubscription.PLAN_FREE,
+            "usage_date": today,
+            "daily_seconds_used": 0,
+            "last_heartbeat_at": timezone.now(),
+        },
+    )
+
+    _, valid_from, valid_until = compute_plan_pricing_and_expiry(
+        pending_payment.plan_type, sub
+    )
+
+    pending_payment.transaction_ref = payment_id[:120]
+    pending_payment.status = SubscriptionPayment.STATUS_PAID
+    pending_payment.valid_from = valid_from
+    pending_payment.valid_until = valid_until
+    pending_payment.save(
+        update_fields=["transaction_ref", "status", "valid_from", "valid_until"]
+    )
+
+    sub.plan_type = pending_payment.plan_type
+    sub.plan_expires_at = valid_until
+    sub.last_heartbeat_at = valid_from
+    sub.save(
+        update_fields=[
+            "plan_type",
+            "plan_expires_at",
+            "last_heartbeat_at",
+            "updated_at",
+        ]
+    )
+
+    return get_subscription_status(user, record_heartbeat=False)

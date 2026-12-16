@@ -8,6 +8,27 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_dotenv(env_path):
+    """Load KEY=VALUE pairs from a local .env file without overriding OS env vars."""
+    if not env_path.is_file():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key:
+                os.environ.setdefault(key, val)
+    except Exception:
+        pass
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 SECRET_KEY = os.environ.get(
     "DJANGO_SECRET_KEY",
     "django-insecure-postman-clone-dev-key-change-in-production",
@@ -68,11 +89,15 @@ CSRF_TRUSTED_ORIGINS = sorted(set(CSRF_TRUSTED_ORIGINS))
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 
-APP_BASE_VERSION = "1.7.0"
+APP_BASE_VERSION = "1.8.0"
 _git_sha = os.environ.get("RENDER_GIT_COMMIT", "").strip()[:8]
 APP_VERSION = os.environ.get("APP_VERSION") or (
     f"{APP_BASE_VERSION}-{_git_sha}" if _git_sha else APP_BASE_VERSION
 )
+
+# Razorpay payment gateway credentials (set in .env locally or Render Environment)
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "").strip()
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
 
 CSRF_COOKIE_SECURE = False
 SESSION_COOKIE_SECURE = False
