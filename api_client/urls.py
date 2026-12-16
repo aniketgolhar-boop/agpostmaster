@@ -73,6 +73,11 @@ urlpatterns = [
         name="api_import_collection",
     ),
     path(
+        "api/workspaces/<int:workspace_id>/collections/<int:collection_id>/export/",
+        views.api_collection_export,
+        name="api_collection_export",
+    ),
+    path(
         "api/workspaces/<int:workspace_id>/collections/<int:collection_id>/delete/",
         views.api_collection_delete,
         name="api_collection_delete",

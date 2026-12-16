@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.decorators import login_required
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 
@@ -14,7 +14,7 @@ from .http_executor import (
     finalize_browser_execution,
     prepare_browser_execution,
 )
-from .importer import import_collections_into_workspace
+from .importer import export_collection_to_json, import_collections_into_workspace
 from .models import (
     ApiRequest,
     Collection,
@@ -513,6 +513,26 @@ def api_import_collection(request, workspace_id):
         return JsonResponse({"ok": True, **stats})
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
+
+
+@login_required
+@require_GET
+def api_collection_export(request, workspace_id, collection_id):
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    if not can_view_workspace(request.user, workspace):
+        return JsonResponse({"error": "Access denied."}, status=403)
+    col = get_object_or_404(Collection, id=collection_id, workspace=workspace)
+    fmt = request.GET.get("format", "hoppscotch")
+    exported = export_collection_to_json(workspace, col, fmt=fmt)
+    safe_name = "".join(
+        ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in col.name.strip()
+    ).strip("_") or "collection"
+    resp = HttpResponse(
+        json.dumps(exported, indent=2, ensure_ascii=False),
+        content_type="application/json; charset=utf-8",
+    )
+    resp["Content-Disposition"] = f'attachment; filename="{safe_name}.json"'
+    return resp
 
 
 @login_required

@@ -8,8 +8,11 @@
         isOwner: BOOT.isOwner,
         workspaceData: null,
         editingEnvId: null,
+        exportingColId: null,
         expandedFolders: new Set(),
         searchQuery: "",
+        openTabs: [],
+        activeTabKey: null,
         currentRequest: defaultRequest(),
         lastResponse: null,
         respViewMode: "pretty",
@@ -159,10 +162,12 @@
         if (!state.currentRequest._initialized) {
             const firstReq = findFirstRequest(data.collections || []);
             if (firstReq) {
-                loadRequestIntoEditor(firstReq);
+                openRequestTab(firstReq);
             } else {
-                loadRequestIntoEditor(defaultRequest());
+                openRequestTab(defaultRequest());
             }
+        } else {
+            renderOpenTabsBar();
         }
     }
 
@@ -264,7 +269,11 @@
                 &#128193; ${escapeHtml(col.name)}
                 <span class="folder-count">(${totalReqs})</span>
             </span>
-            ${state.canEdit ? `<button class="icon-btn" title="Delete Collection">&times;</button>` : ""}
+            <span class="col-header-actions">
+                ${state.canEdit ? `<button class="icon-btn icon-btn-add" title="Add Request in this Collection">+</button>` : ""}
+                <button class="icon-btn icon-btn-export" title="Export Collection JSON">&#8681;</button>
+                ${state.canEdit ? `<button class="icon-btn icon-btn-del" title="Delete Collection">&times;</button>` : ""}
+            </span>
         `;
         header.addEventListener("click", () => {
             if (state.expandedFolders.has(col.id)) {
@@ -274,8 +283,21 @@
             }
             renderCollections();
         });
+        header.querySelector(".icon-btn-export").addEventListener("click", (e) => {
+            e.stopPropagation();
+            openExportModal(col);
+        });
         if (state.canEdit) {
-            header.querySelector(".icon-btn").addEventListener("click", async (e) => {
+            header.querySelector(".icon-btn-add").addEventListener("click", (e) => {
+                e.stopPropagation();
+                state.expandedFolders.add(col.id);
+                const fresh = defaultRequest();
+                fresh.collection_id = col.id;
+                openRequestTab(fresh, { forceNew: true });
+                renderCollections();
+                document.getElementById("reqName").focus();
+            });
+            header.querySelector(".icon-btn-del").addEventListener("click", async (e) => {
                 e.stopPropagation();
                 if (!confirm(`Delete folder "${col.name}" and all nested requests?`)) return;
                 await api(`/api/workspaces/${state.workspaceId}/collections/${col.id}/delete/`, {
@@ -347,7 +369,7 @@
             <span class="request-item-name">${escapeHtml(req.name)}</span>
             ${state.canEdit ? `<button class="icon-btn" title="Delete Request">&times;</button>` : ""}
         `;
-        item.addEventListener("click", () => loadRequestIntoEditor(req));
+        item.addEventListener("click", () => openRequestTab(req));
         if (state.canEdit) {
             item.querySelector(".icon-btn").addEventListener("click", async (e) => {
                 e.stopPropagation();
@@ -355,8 +377,9 @@
                 await api(`/api/workspaces/${state.workspaceId}/requests/${req.id}/delete/`, {
                     method: "POST",
                 });
-                if (state.currentRequest.id === req.id) {
-                    loadRequestIntoEditor(defaultRequest());
+                const openTab = state.openTabs.find((t) => t.request.id === req.id);
+                if (openTab) {
+                    closeTab(openTab.tabKey);
                 }
                 await loadWorkspaceState();
                 showToast("Request deleted");
@@ -465,6 +488,127 @@
             return JSON.stringify(JSON.parse(text), null, 2);
         } catch {
             return text || "";
+        }
+    }
+
+    function makeTabKey(req) {
+        if (req && req.id) return `req_${req.id}`;
+        return `new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    }
+
+    function getActiveTab() {
+        return state.openTabs.find((t) => t.tabKey === state.activeTabKey) || null;
+    }
+
+    function syncActiveTabFromEditor() {
+        const tab = getActiveTab();
+        if (!tab || !state.currentRequest._initialized) return;
+        const snap = collectEditorPayload();
+        tab.request = Object.assign({}, tab.request, snap, {
+            id: state.currentRequest.id,
+            _initialized: true,
+        });
+        tab.response = state.lastResponse ? JSON.parse(JSON.stringify(state.lastResponse)) : null;
+    }
+
+    function markActiveTabDirty() {
+        const tab = getActiveTab();
+        if (!tab) return;
+        tab.dirty = true;
+        tab.request.name = document.getElementById("reqName").value.trim() || "Untitled Request";
+        tab.request.method = document.getElementById("reqMethod").value;
+        renderOpenTabsBar();
+    }
+
+    function renderOpenTabsBar() {
+        const bar = document.getElementById("openTabsBar");
+        if (!bar) return;
+        bar.innerHTML = "";
+        for (const tab of state.openTabs) {
+            const isActive = tab.tabKey === state.activeTabKey;
+            const method = tab.request.method || "GET";
+            const pill = document.createElement("div");
+            pill.className = "open-tab-pill" + (isActive ? " active" : "");
+            pill.title = tab.request.name || "Untitled Request";
+            pill.innerHTML = `
+                <span class="open-tab-method method-${escapeHtml(method)}">${escapeHtml(method)}</span>
+                <span class="open-tab-title">${escapeHtml(tab.request.name || "Untitled Request")}</span>
+                ${tab.dirty ? `<span class="open-tab-dirty" title="Unsaved changes">&bull;</span>` : ""}
+                <button type="button" class="open-tab-close" title="Close Tab">&times;</button>
+            `;
+            pill.addEventListener("click", () => switchToTab(tab.tabKey));
+            pill.querySelector(".open-tab-close").addEventListener("click", (e) => {
+                e.stopPropagation();
+                closeTab(tab.tabKey);
+            });
+            bar.appendChild(pill);
+            if (isActive) {
+                pill.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }
+        }
+    }
+
+    function applyTabToEditor(tab) {
+        const reqCopy = JSON.parse(JSON.stringify(tab.request));
+        if (tab.response) {
+            reqCopy.last_response = tab.response;
+        }
+        loadRequestIntoEditor(reqCopy);
+        renderOpenTabsBar();
+    }
+
+    function openRequestTab(req, options = {}) {
+        syncActiveTabFromEditor();
+        if (req && req.id && !options.forceNew) {
+            const existing = state.openTabs.find((t) => t.request.id === req.id);
+            if (existing) {
+                state.activeTabKey = existing.tabKey;
+                applyTabToEditor(existing);
+                return;
+            }
+        }
+        const reqCopy = JSON.parse(JSON.stringify(req));
+        const hasResp =
+            reqCopy.last_response &&
+            typeof reqCopy.last_response === "object" &&
+            ((reqCopy.last_response.status_code !== undefined && reqCopy.last_response.status_code !== null) ||
+                reqCopy.last_response.response_body ||
+                reqCopy.last_response.error);
+        const tab = {
+            tabKey: makeTabKey(reqCopy),
+            request: reqCopy,
+            response: hasResp ? JSON.parse(JSON.stringify(reqCopy.last_response)) : null,
+            dirty: false,
+        };
+        state.openTabs.push(tab);
+        state.activeTabKey = tab.tabKey;
+        applyTabToEditor(tab);
+    }
+
+    function switchToTab(tabKey) {
+        if (tabKey === state.activeTabKey) return;
+        syncActiveTabFromEditor();
+        const target = state.openTabs.find((t) => t.tabKey === tabKey);
+        if (!target) return;
+        state.activeTabKey = tabKey;
+        applyTabToEditor(target);
+    }
+
+    function closeTab(tabKey) {
+        const idx = state.openTabs.findIndex((t) => t.tabKey === tabKey);
+        if (idx === -1) return;
+        state.openTabs.splice(idx, 1);
+        if (state.openTabs.length === 0) {
+            state.activeTabKey = null;
+            openRequestTab(defaultRequest(), { forceNew: true });
+            return;
+        }
+        if (tabKey === state.activeTabKey) {
+            const nextTab = state.openTabs[Math.min(idx, state.openTabs.length - 1)];
+            state.activeTabKey = nextTab.tabKey;
+            applyTabToEditor(nextTab);
+        } else {
+            renderOpenTabsBar();
         }
     }
 
@@ -902,6 +1046,10 @@
                 updateUrlPreview();
             }
             renderResponse(res);
+            const activeTab = getActiveTab();
+            if (activeTab) {
+                activeTab.response = JSON.parse(JSON.stringify(res));
+            }
             // Refresh history silently
             const refreshed = await api(`/api/workspaces/${state.workspaceId}/state/`);
             state.workspaceData.history = refreshed.history;
@@ -929,6 +1077,22 @@
             });
             state.currentRequest = res.request;
             state.currentRequest._initialized = true;
+            const activeTab = getActiveTab();
+            if (activeTab) {
+                const newKey = `req_${res.request.id}`;
+                // Remove duplicate tab with same saved ID if another existed
+                state.openTabs = state.openTabs.filter(
+                    (t) => t === activeTab || t.tabKey !== newKey
+                );
+                activeTab.tabKey = newKey;
+                activeTab.request = JSON.parse(JSON.stringify(res.request));
+                activeTab.dirty = false;
+                state.activeTabKey = newKey;
+                renderOpenTabsBar();
+            }
+            if (res.request.collection_id) {
+                state.expandedFolders.add(res.request.collection_id);
+            }
             await loadWorkspaceState();
             showToast("Request saved");
         } catch (err) {
@@ -1413,11 +1577,75 @@
             });
 
         document.getElementById("btnNewRequest").addEventListener("click", () => {
-            const firstCol = (state.workspaceData?.collections || [])[0];
+            const preferredColId =
+                state.currentRequest.collection_id ||
+                Array.from(state.expandedFolders)[0] ||
+                (state.workspaceData?.collections || [])[0]?.id ||
+                null;
             const fresh = defaultRequest();
-            fresh.collection_id = firstCol ? firstCol.id : null;
-            loadRequestIntoEditor(fresh);
+            fresh.collection_id = preferredColId;
+            openRequestTab(fresh, { forceNew: true });
+            document.getElementById("reqName").focus();
         });
+
+        document.getElementById("btnNewTabInline").addEventListener("click", () => {
+            const fresh = defaultRequest();
+            fresh.collection_id = state.currentRequest.collection_id || null;
+            openRequestTab(fresh, { forceNew: true });
+        });
+
+        document
+            .getElementById("btnConfirmExportCollection")
+            .addEventListener("click", async () => {
+                if (!state.exportingColId) return;
+                const fmt = document.getElementById("exportFormatSelect").value;
+                const url = `/api/workspaces/${state.workspaceId}/collections/${state.exportingColId}/export/?format=${encodeURIComponent(fmt)}`;
+                try {
+                    const resp = await fetch(url);
+                    if (!resp.ok) {
+                        const errData = await resp.json().catch(() => ({}));
+                        throw new Error(errData.error || `Export failed (${resp.status})`);
+                    }
+                    const blob = await resp.blob();
+                    const disp = resp.headers.get("Content-Disposition") || "";
+                    const m = disp.match(/filename="([^"]+)"/);
+                    const filename = m ? m[1] : "collection.json";
+                    const a = document.createElement("a");
+                    const objUrl = URL.createObjectURL(blob);
+                    a.href = objUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(objUrl);
+                    closeModal("modalExportCollection");
+                    showToast(`Exported ${filename}`);
+                } catch (err) {
+                    showToast(err.message, true);
+                }
+            });
+
+        document.getElementById("btnCodeSnippet").addEventListener("click", () => {
+            refreshCodeSnippetModal();
+            openModal("modalCodeSnippet");
+        });
+        document
+            .getElementById("codeLangSelect")
+            .addEventListener("change", refreshCodeSnippetModal);
+        document
+            .getElementById("codeResolveEnvChk")
+            .addEventListener("change", refreshCodeSnippetModal);
+        document
+            .getElementById("btnCopyCodeSnippet")
+            .addEventListener("click", async () => {
+                const text = document.getElementById("codeSnippetOutput").textContent || "";
+                try {
+                    await navigator.clipboard.writeText(text);
+                    showToast("Code copied to clipboard");
+                } catch {
+                    showToast("Copy failed", true);
+                }
+            });
 
         document
             .getElementById("btnSaveRequest")
@@ -1427,8 +1655,18 @@
             .getElementById("btnSendRequest")
             .addEventListener("click", sendCurrentRequest);
 
-        document.getElementById("reqUrl").addEventListener("input", updateUrlPreview);
-        document.getElementById("reqMethod").addEventListener("change", updateMethodColor);
+        document.getElementById("reqName").addEventListener("input", markActiveTabDirty);
+        document.getElementById("reqUrl").addEventListener("input", () => {
+            updateUrlPreview();
+            markActiveTabDirty();
+        });
+        document.getElementById("reqMethod").addEventListener("change", () => {
+            updateMethodColor();
+            markActiveTabDirty();
+        });
+        ["bodyRawInput", "preScriptInput", "postScriptInput"].forEach((id) => {
+            document.getElementById(id).addEventListener("input", markActiveTabDirty);
+        });
         document
             .getElementById("authTypeSelect")
             .addEventListener("change", toggleAuthBoxes);
@@ -1526,6 +1764,446 @@
                 sendCurrentRequest();
             }
         });
+    }
+
+    function openExportModal(col) {
+        state.exportingColId = col.id;
+        document.getElementById("exportColName").textContent = col.name;
+        openModal("modalExportCollection");
+    }
+
+    function refreshCodeSnippetModal() {
+        const lang = document.getElementById("codeLangSelect").value;
+        const resolveEnv = document.getElementById("codeResolveEnvChk").checked;
+        document.getElementById("codeSnippetOutput").textContent = buildCodeSnippet(
+            lang,
+            resolveEnv
+        );
+    }
+
+    function sanitizeJsonCommentsJs(raw) {
+        return String(raw || "")
+            .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) =>
+                m.startsWith('"') ? m : ""
+            )
+            .replace(/,\s*([}\]])/g, "$1");
+    }
+
+    function buildNormalizedCodeTarget(resolveEnv) {
+        const p = collectEditorPayload();
+        const maybe = (s) => (resolveEnv ? interpolateLocal(s) : String(s || ""));
+
+        let url = maybe(p.url).trim() || "https://example.com";
+        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) && !url.startsWith("{{") && !url.startsWith("<<")) {
+            url = (url.startsWith("localhost") || url.startsWith("127.0.0.1") ? "http://" : "https://") + url;
+        }
+
+        const activeParams = (p.params || []).filter((x) => x.enabled !== false && x.key.trim());
+        if (activeParams.length > 0) {
+            const qs = activeParams
+                .map((x) => `${encodeURIComponent(maybe(x.key.trim()))}=${encodeURIComponent(maybe(x.value))}`)
+                .join("&");
+            url += (url.includes("?") ? "&" : "?") + qs;
+        }
+
+        const headers = {};
+        for (const h of p.headers || []) {
+            if (h.enabled !== false && h.key.trim()) {
+                headers[maybe(h.key.trim())] = maybe(h.value);
+            }
+        }
+        const hasAuth = Object.keys(headers).some((k) => k.toLowerCase() === "authorization");
+        if (!hasAuth) {
+            if (p.auth_type === "bearer") {
+                const tok = maybe((p.auth_config || {}).token || "").trim();
+                if (tok) headers["Authorization"] = `Bearer ${tok}`;
+            } else if (p.auth_type === "basic") {
+                const u = maybe((p.auth_config || {}).username || "");
+                const pw = maybe((p.auth_config || {}).password || "");
+                try {
+                    headers["Authorization"] = `Basic ${btoa(`${u}:${pw}`)}`;
+                } catch {
+                    headers["Authorization"] = `Basic <base64(${u}:${pw})>`;
+                }
+            }
+        }
+
+        const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
+        let bodyStr = "";
+        let formFields = [];
+        if (p.body_type === "raw") {
+            bodyStr = maybe(p.body_raw || "");
+            if (p.body_raw_format === "json") {
+                bodyStr = sanitizeJsonCommentsJs(bodyStr);
+            }
+            if (!hasCt) {
+                const ctMap = {
+                    json: "application/json",
+                    html: "text/html",
+                    xml: "application/xml",
+                    text: "text/plain",
+                };
+                headers["Content-Type"] = ctMap[p.body_raw_format] || "text/plain";
+            }
+        } else if (p.body_type === "urlencoded") {
+            formFields = (p.body_form || [])
+                .filter((x) => x.enabled !== false && x.key.trim())
+                .map((x) => [maybe(x.key.trim()), maybe(x.value)]);
+            bodyStr = formFields
+                .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+                .join("&");
+            if (!hasCt) headers["Content-Type"] = "application/x-www-form-urlencoded";
+        } else if (p.body_type === "formdata") {
+            formFields = (p.body_form || [])
+                .filter((x) => x.enabled !== false && x.key.trim())
+                .map((x) => [maybe(x.key.trim()), maybe(x.value)]);
+        }
+
+        return {
+            method: (p.method || "GET").toUpperCase(),
+            url,
+            headers,
+            bodyType: p.body_type,
+            bodyRawFormat: p.body_raw_format,
+            bodyStr,
+            formFields,
+        };
+    }
+
+    function escSingle(s) {
+        return String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+    function escDouble(s) {
+        return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "").replace(/\n/g, "\\n");
+    }
+    function escShell(s) {
+        return String(s).replace(/'/g, "'\\''");
+    }
+
+    function buildCodeSnippet(lang, resolveEnv) {
+        const req = buildNormalizedCodeTarget(resolveEnv);
+        const hEntries = Object.entries(req.headers);
+        const hasBody = req.bodyType !== "none" && (req.bodyStr || req.formFields.length > 0);
+
+        switch (lang) {
+            case "curl": {
+                const lines = [`curl --location --request ${req.method} '${escShell(req.url)}'`];
+                for (const [k, v] of hEntries) {
+                    lines.push(`  --header '${escShell(k)}: ${escShell(v)}'`);
+                }
+                if (req.bodyType === "formdata") {
+                    for (const [k, v] of req.formFields) {
+                        lines.push(`  --form '${escShell(k)}="${escShell(v)}"'`);
+                    }
+                } else if (hasBody) {
+                    lines.push(`  --data-raw '${escShell(req.bodyStr)}'`);
+                }
+                return lines.join(" \\\n");
+            }
+
+            case "php_curl": {
+                const hdrLines = hEntries.map(([k, v]) => `  "${escDouble(k)}: ${escDouble(v)}"`).join(",\n");
+                let postFieldCode = "";
+                if (req.bodyType === "formdata") {
+                    const arr = req.formFields.map(([k, v]) => `    '${escSingle(k)}' => '${escSingle(v)}'`).join(",\n");
+                    postFieldCode = `  CURLOPT_POSTFIELDS => [\n${arr}\n  ],`;
+                } else if (hasBody) {
+                    postFieldCode = `  CURLOPT_POSTFIELDS => '${escSingle(req.bodyStr)}',`;
+                }
+                return [
+                    "<?php",
+                    "$curl = curl_init();",
+                    "curl_setopt_array($curl, [",
+                    `  CURLOPT_URL => '${escSingle(req.url)}',`,
+                    "  CURLOPT_RETURNTRANSFER => true,",
+                    `  CURLOPT_CUSTOMREQUEST => '${req.method}',`,
+                    postFieldCode,
+                    hEntries.length ? `  CURLOPT_HTTPHEADER => [\n${hdrLines}\n  ],` : "",
+                    "]);",
+                    "$response = curl_exec($curl);",
+                    "curl_close($curl);",
+                    "echo $response;",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            case "php_guzzle": {
+                const hdrArr = hEntries.map(([k, v]) => `        '${escSingle(k)}' => '${escSingle(v)}'`).join(",\n");
+                const opts = [];
+                if (hEntries.length) opts.push(`    'headers' => [\n${hdrArr}\n    ]`);
+                if (req.bodyType === "formdata") {
+                    const mp = req.formFields
+                        .map(([k, v]) => `        ['name' => '${escSingle(k)}', 'contents' => '${escSingle(v)}']`)
+                        .join(",\n");
+                    opts.push(`    'multipart' => [\n${mp}\n    ]`);
+                } else if (req.bodyType === "urlencoded") {
+                    const fp = req.formFields.map(([k, v]) => `        '${escSingle(k)}' => '${escSingle(v)}'`).join(",\n");
+                    opts.push(`    'form_params' => [\n${fp}\n    ]`);
+                } else if (hasBody) {
+                    opts.push(`    'body' => '${escSingle(req.bodyStr)}'`);
+                }
+                return [
+                    "<?php",
+                    "require 'vendor/autoload.php';",
+                    "$client = new \\GuzzleHttp\\Client();",
+                    `$response = $client->request('${req.method}', '${escSingle(req.url)}'${opts.length ? `, [\n${opts.join(",\n")}\n]` : ""});`,
+                    "echo $response->getBody();",
+                ].join("\n");
+            }
+
+            case "nodejs_fetch":
+            case "js_fetch": {
+                const prefix = lang === "nodejs_fetch" ? "// Node.js 18+ (built-in fetch)\n" : "";
+                const opts = { method: req.method };
+                if (hEntries.length) opts.headers = req.headers;
+                let setup = "";
+                if (req.bodyType === "formdata") {
+                    setup =
+                        "const formData = new FormData();\n" +
+                        req.formFields.map(([k, v]) => `formData.append(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("\n") +
+                        "\n\n";
+                    if (opts.headers) {
+                        for (const k of Object.keys(opts.headers)) {
+                            if (k.toLowerCase() === "content-type") delete opts.headers[k];
+                        }
+                    }
+                }
+                const optsStr = JSON.stringify(opts, null, 2);
+                const bodySnippet =
+                    req.bodyType === "formdata"
+                        ? optsStr.replace(/\}$/, ',\n  "body": formData\n}')
+                        : hasBody
+                        ? optsStr.replace(/\}$/, `,\n  "body": ${JSON.stringify(req.bodyStr)}\n}`)
+                        : optsStr;
+                return (
+                    `${prefix}${setup}` +
+                    `const response = await fetch(${JSON.stringify(req.url)}, ${bodySnippet});\n` +
+                    `const text = await response.text();\n` +
+                    `console.log(response.status, text);`
+                );
+            }
+
+            case "nodejs_axios": {
+                const cfg = {
+                    method: req.method.toLowerCase(),
+                    url: req.url,
+                };
+                if (hEntries.length) cfg.headers = req.headers;
+                if (req.bodyType === "formdata") {
+                    const obj = Object.fromEntries(req.formFields);
+                    cfg.data = obj;
+                } else if (hasBody) {
+                    if (req.bodyType === "raw" && req.bodyRawFormat === "json") {
+                        try {
+                            cfg.data = JSON.parse(req.bodyStr);
+                        } catch {
+                            cfg.data = req.bodyStr;
+                        }
+                    } else {
+                        cfg.data = req.bodyStr;
+                    }
+                }
+                return [
+                    "const axios = require('axios');",
+                    "",
+                    `const config = ${JSON.stringify(cfg, null, 2)};`,
+                    "",
+                    "axios.request(config)",
+                    "  .then((res) => console.log(res.status, res.data))",
+                    "  .catch((err) => console.error(err.response?.status, err.message));",
+                ].join("\n");
+            }
+
+            case "python_requests": {
+                const lines = ["import requests", ""];
+                lines.push(`url = ${JSON.stringify(req.url)}`);
+                if (hEntries.length) {
+                    lines.push(`headers = ${JSON.stringify(req.headers, null, 2)}`);
+                }
+                let dataArg = "";
+                if (req.bodyType === "formdata") {
+                    const pairs = req.formFields.map(([k, v]) => `    (${JSON.stringify(k)}, (None, ${JSON.stringify(v)}))`).join(",\n");
+                    lines.push(`files = [\n${pairs}\n]`);
+                    dataArg = ", files=files";
+                } else if (req.bodyType === "urlencoded") {
+                    const obj = Object.fromEntries(req.formFields);
+                    lines.push(`payload = ${JSON.stringify(obj, null, 2)}`);
+                    dataArg = ", data=payload";
+                } else if (hasBody) {
+                    lines.push(`payload = ${JSON.stringify(req.bodyStr)}`);
+                    dataArg = ", data=payload";
+                }
+                lines.push(
+                    `response = requests.request(${JSON.stringify(req.method)}, url${hEntries.length ? ", headers=headers" : ""}${dataArg})`
+                );
+                lines.push("print(response.status_code, response.text)");
+                return lines.join("\n");
+            }
+
+            case "python_http": {
+                let parsed;
+                try {
+                    parsed = new URL(req.url);
+                } catch {
+                    parsed = { protocol: "https:", host: "example.com", pathname: "/", search: "" };
+                }
+                const connCls = parsed.protocol === "http:" ? "HTTPConnection" : "HTTPSConnection";
+                const path = (parsed.pathname || "/") + (parsed.search || "");
+                return [
+                    "import http.client",
+                    "",
+                    `conn = http.client.${connCls}(${JSON.stringify(parsed.host)})`,
+                    `headers = ${JSON.stringify(req.headers, null, 2)}`,
+                    `payload = ${JSON.stringify(hasBody ? req.bodyStr : "")}`,
+                    `conn.request(${JSON.stringify(req.method)}, ${JSON.stringify(path)}, payload, headers)`,
+                    "res = conn.getresponse()",
+                    "print(res.status, res.read().decode('utf-8'))",
+                ].join("\n");
+            }
+
+            case "dart_http": {
+                const hdrLines = hEntries
+                    .map(([k, v]) => `  '${escSingle(k)}': '${escSingle(v)}'`)
+                    .join(",\n");
+                return [
+                    "import 'package:http/http.dart' as http;",
+                    "",
+                    "Future<void> main() async {",
+                    `  final request = http.Request('${req.method}', Uri.parse('${escSingle(req.url)}'));`,
+                    hEntries.length ? `  request.headers.addAll({\n${hdrLines}\n  });` : "",
+                    req.bodyType === "formdata"
+                        ? "  // For multipart/form-data use http.MultipartRequest"
+                        : hasBody
+                        ? `  request.body = '''${req.bodyStr}''';`
+                        : "",
+                    "  final response = await request.send();",
+                    "  final body = await response.stream.bytesToString();",
+                    "  print('${response.statusCode}: $body');",
+                    "}",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            case "go_http": {
+                const bodyInit = hasBody
+                    ? `payload := strings.NewReader("${escDouble(req.bodyStr)}")`
+                    : "var payload io.Reader = nil";
+                const imports = hasBody
+                    ? `import (\n\t"fmt"\n\t"io"\n\t"net/http"\n\t"strings"\n)`
+                    : `import (\n\t"fmt"\n\t"io"\n\t"net/http"\n)`;
+                const hdrLines = hEntries
+                    .map(([k, v]) => `\treq.Header.Add("${escDouble(k)}", "${escDouble(v)}")`)
+                    .join("\n");
+                return [
+                    "package main",
+                    "",
+                    imports,
+                    "",
+                    "func main() {",
+                    `\t${bodyInit}`,
+                    `\treq, err := http.NewRequest("${req.method}", "${escDouble(req.url)}", payload)`,
+                    "\tif err != nil { panic(err) }",
+                    hdrLines,
+                    "\tres, err := http.DefaultClient.Do(req)",
+                    "\tif err != nil { panic(err) }",
+                    "\tdefer res.Body.Close()",
+                    "\tbody, _ := io.ReadAll(res.Body)",
+                    "\tfmt.Println(res.StatusCode, string(body))",
+                    "}",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            case "ruby_http": {
+                const methodCls = req.method.charAt(0) + req.method.slice(1).toLowerCase();
+                const hdrLines = hEntries
+                    .map(([k, v]) => `request["${escDouble(k)}"] = "${escDouble(v)}"`)
+                    .join("\n");
+                return [
+                    "require 'uri'",
+                    "require 'net/http'",
+                    "",
+                    `url = URI("${escDouble(req.url)}")`,
+                    "http = Net::HTTP.new(url.host, url.port)",
+                    "http.use_ssl = (url.scheme == 'https')",
+                    `request = Net::HTTP::${methodCls}.new(url)`,
+                    hdrLines,
+                    hasBody ? `request.body = "${escDouble(req.bodyStr)}"` : "",
+                    "response = http.request(request)",
+                    "puts \"#{response.code} #{response.read_body}\"",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            case "dotnet_httpclient": {
+                const methodMap = {
+                    GET: "HttpMethod.Get",
+                    POST: "HttpMethod.Post",
+                    PUT: "HttpMethod.Put",
+                    DELETE: "HttpMethod.Delete",
+                    PATCH: "HttpMethod.Patch",
+                    HEAD: "HttpMethod.Head",
+                    OPTIONS: "HttpMethod.Options",
+                };
+                const ctVal =
+                    Object.entries(req.headers).find(([k]) => k.toLowerCase() === "content-type")?.[1] ||
+                    "application/json";
+                const hdrLines = hEntries
+                    .filter(([k]) => k.toLowerCase() !== "content-type")
+                    .map(([k, v]) => `request.Headers.TryAddWithoutValidation("${escDouble(k)}", "${escDouble(v)}");`)
+                    .join("\n");
+                return [
+                    "using System;",
+                    "using System.Net.Http;",
+                    "using System.Text;",
+                    "",
+                    "var client = new HttpClient();",
+                    `var request = new HttpRequestMessage(${methodMap[req.method] || `new HttpMethod("${req.method}")`}, "${escDouble(req.url)}");`,
+                    hdrLines,
+                    hasBody
+                        ? `request.Content = new StringContent("${escDouble(req.bodyStr)}", Encoding.UTF8, "${escDouble(ctVal)}");`
+                        : "",
+                    "var response = await client.SendAsync(request);",
+                    "var body = await response.Content.ReadAsStringAsync();",
+                    "Console.WriteLine($\"{(int)response.StatusCode} {body}\");",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            case "java_httpclient": {
+                const hdrLines = hEntries
+                    .map(([k, v]) => `    .header("${escDouble(k)}", "${escDouble(v)}")`)
+                    .join("\n");
+                const bodyExpr = hasBody
+                    ? `HttpRequest.BodyPublishers.ofString("${escDouble(req.bodyStr)}")`
+                    : "HttpRequest.BodyPublishers.noBody()";
+                return [
+                    "import java.net.URI;",
+                    "import java.net.http.HttpClient;",
+                    "import java.net.http.HttpRequest;",
+                    "import java.net.http.HttpResponse;",
+                    "",
+                    "HttpClient client = HttpClient.newHttpClient();",
+                    "HttpRequest request = HttpRequest.newBuilder()",
+                    `    .uri(URI.create("${escDouble(req.url)}"))`,
+                    hdrLines,
+                    `    .method("${req.method}", ${bodyExpr})`,
+                    "    .build();",
+                    "HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());",
+                    "System.out.println(response.statusCode() + \" \" + response.body());",
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+            }
+
+            default:
+                return "// Unsupported language";
+        }
     }
 
     bindEvents();

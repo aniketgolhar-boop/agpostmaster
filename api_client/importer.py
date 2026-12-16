@@ -467,3 +467,240 @@ def import_collections_into_workspace(workspace, user, payload):
         )
 
     return stats
+
+
+def _serialize_hopp_request(req):
+    auth_cfg = req.auth_config or {}
+    if req.auth_type == "bearer":
+        auth = {
+            "authType": "bearer",
+            "authActive": True,
+            "token": auth_cfg.get("token", ""),
+        }
+    elif req.auth_type == "basic":
+        auth = {
+            "authType": "basic",
+            "authActive": True,
+            "username": auth_cfg.get("username", ""),
+            "password": auth_cfg.get("password", ""),
+        }
+    else:
+        auth = {"authType": "none", "authActive": True}
+
+    if req.body_type == "raw":
+        ct_map = {
+            "json": "application/json",
+            "html": "text/html",
+            "xml": "application/xml",
+            "text": "text/plain",
+        }
+        body = {
+            "contentType": ct_map.get(req.body_raw_format, "application/json"),
+            "body": req.body_raw or "",
+        }
+    elif req.body_type == "urlencoded":
+        body = {
+            "contentType": "application/x-www-form-urlencoded",
+            "body": [
+                {
+                    "key": item.get("key", ""),
+                    "value": item.get("value", ""),
+                    "active": bool(item.get("enabled", True)),
+                }
+                for item in (req.body_form or [])
+            ],
+        }
+    elif req.body_type == "formdata":
+        body = {
+            "contentType": "multipart/form-data",
+            "body": [
+                {
+                    "key": item.get("key", ""),
+                    "value": item.get("value", ""),
+                    "active": bool(item.get("enabled", True)),
+                    "isFile": False,
+                }
+                for item in (req.body_form or [])
+            ],
+        }
+    else:
+        body = {"contentType": None, "body": None}
+
+    return {
+        "v": "17",
+        "id": f"req_{req.id}",
+        "name": req.name,
+        "method": req.method,
+        "endpoint": req.url or "",
+        "params": [
+            {
+                "key": p.get("key", ""),
+                "value": p.get("value", ""),
+                "active": bool(p.get("enabled", True)),
+                "description": "",
+            }
+            for p in (req.params or [])
+        ],
+        "headers": [
+            {
+                "key": h.get("key", ""),
+                "value": h.get("value", ""),
+                "active": bool(h.get("enabled", True)),
+                "description": "",
+            }
+            for h in (req.headers or [])
+        ],
+        "auth": auth,
+        "body": body,
+        "preRequestScript": req.pre_request_script or "",
+        "testScript": req.post_response_script or "",
+        "responses": {},
+        "description": None,
+        "requestVariables": [],
+    }
+
+
+def _serialize_postman_request(req):
+    auth_cfg = req.auth_config or {}
+    auth = {"type": "noauth"}
+    if req.auth_type == "bearer":
+        auth = {
+            "type": "bearer",
+            "bearer": [{"key": "token", "value": auth_cfg.get("token", ""), "type": "string"}],
+        }
+    elif req.auth_type == "basic":
+        auth = {
+            "type": "basic",
+            "basic": [
+                {"key": "username", "value": auth_cfg.get("username", ""), "type": "string"},
+                {"key": "password", "value": auth_cfg.get("password", ""), "type": "string"},
+            ],
+        }
+
+    url_obj = {
+        "raw": req.url or "",
+        "query": [
+            {
+                "key": p.get("key", ""),
+                "value": p.get("value", ""),
+                "disabled": not bool(p.get("enabled", True)),
+            }
+            for p in (req.params or [])
+        ],
+    }
+
+    body = {"mode": "none"}
+    if req.body_type == "raw":
+        body = {
+            "mode": "raw",
+            "raw": req.body_raw or "",
+            "options": {"raw": {"language": req.body_raw_format or "json"}},
+        }
+    elif req.body_type in ("urlencoded", "formdata"):
+        body = {
+            "mode": req.body_type,
+            req.body_type: [
+                {
+                    "key": item.get("key", ""),
+                    "value": item.get("value", ""),
+                    "disabled": not bool(item.get("enabled", True)),
+                    "type": "text",
+                }
+                for item in (req.body_form or [])
+            ],
+        }
+
+    events = []
+    if (req.pre_request_script or "").strip():
+        events.append(
+            {
+                "listen": "prerequest",
+                "script": {
+                    "type": "text/javascript",
+                    "exec": (req.pre_request_script or "").splitlines(),
+                },
+            }
+        )
+    if (req.post_response_script or "").strip():
+        events.append(
+            {
+                "listen": "test",
+                "script": {
+                    "type": "text/javascript",
+                    "exec": (req.post_response_script or "").splitlines(),
+                },
+            }
+        )
+
+    item = {
+        "name": req.name,
+        "request": {
+            "method": req.method,
+            "header": [
+                {
+                    "key": h.get("key", ""),
+                    "value": h.get("value", ""),
+                    "disabled": not bool(h.get("enabled", True)),
+                }
+                for h in (req.headers or [])
+            ],
+            "auth": auth,
+            "body": body,
+            "url": url_obj,
+        },
+        "response": [],
+    }
+    if events:
+        item["event"] = events
+    return item
+
+
+def export_collection_to_json(workspace, collection, fmt="hoppscotch"):
+    """Export a collection and all nested subfolders/requests as Hoppscotch or Postman v2.1 JSON."""
+    all_cols = list(workspace.collections.all())
+    all_reqs = list(workspace.requests.all())
+
+    subfolders_map = {}
+    for c in all_cols:
+        subfolders_map.setdefault(c.parent_id, []).append(c)
+
+    reqs_map = {}
+    for r in all_reqs:
+        reqs_map.setdefault(r.collection_id, []).append(r)
+
+    if (fmt or "").lower() == "postman":
+        def build_pm_items(col_obj):
+            items = [build_pm_folder(sub) for sub in subfolders_map.get(col_obj.id, [])]
+            items.extend(
+                _serialize_postman_request(r) for r in reqs_map.get(col_obj.id, [])
+            )
+            return items
+
+        def build_pm_folder(col_obj):
+            return {
+                "name": col_obj.name,
+                "description": col_obj.description or "",
+                "item": build_pm_items(col_obj),
+            }
+
+        return {
+            "info": {
+                "name": collection.name,
+                "description": collection.description or "",
+                "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+            },
+            "item": build_pm_items(collection),
+        }
+
+    def build_hopp_folder(col_obj):
+        return {
+            "id": f"col_{col_obj.id}",
+            "name": col_obj.name,
+            "folders": [build_hopp_folder(sub) for sub in subfolders_map.get(col_obj.id, [])],
+            "requests": [
+                _serialize_hopp_request(r) for r in reqs_map.get(col_obj.id, [])
+            ],
+            "data": "null",
+        }
+
+    return [build_hopp_folder(collection)]

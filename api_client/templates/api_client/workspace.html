@@ -116,6 +116,12 @@
 
         <!-- Request & Response Workspace -->
         <main class="main-pane">
+            <!-- Inline Multi-Request Tabs -->
+            <div class="open-tabs-strip">
+                <div id="openTabsBar" class="open-tabs-bar"></div>
+                <button id="btnNewTabInline" type="button" class="btn-new-tab" title="Open New Request Tab">+</button>
+            </div>
+
             <!-- Request Meta Bar -->
             <div class="request-meta-bar">
                 <input id="reqName" type="text" class="req-name-input" placeholder="Request name"
@@ -123,6 +129,8 @@
                 <select id="reqCollectionSelect" class="select-dark select-sm">
                     <option value="">No Collection</option>
                 </select>
+                <button id="btnCodeSnippet" type="button" class="btn btn-secondary btn-sm"
+                    title="Generate &amp; Copy Code (cURL, PHP, Node.js, Python, Dart, Go, Ruby, .NET)">&lt;/&gt; Code</button>
                 <button id="btnSaveRequest" class="btn btn-secondary btn-sm edit-only">Save</button>
             </div>
 
@@ -507,6 +515,66 @@
         <div class="modal-footer">
             <button class="btn btn-ghost" data-close-modal="modalImportCollection">Cancel</button>
             <button id="btnConfirmImportCollection" class="btn btn-primary edit-only">Import into Workspace</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Export Collection -->
+<div id="modalExportCollection" class="modal hidden">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3>Export Collection: <span id="exportColName"></span></h3>
+            <button class="modal-close" data-close-modal="modalExportCollection">&times;</button>
+        </div>
+        <div class="modal-body">
+            <label for="exportFormatSelect">Export Format</label>
+            <select id="exportFormatSelect" class="select-dark" style="margin-top:6px;">
+                <option value="hoppscotch">AGPostMAster / Hoppscotch JSON (collections.json compatible)</option>
+                <option value="postman">Postman Collection v2.1 JSON</option>
+            </select>
+            <p class="muted-text" style="margin-top:10px;">Includes all nested folders, headers, params, payloads, and pre/post scripts.</p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close-modal="modalExportCollection">Cancel</button>
+            <button id="btnConfirmExportCollection" class="btn btn-primary">Download JSON</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Code Snippet Generator -->
+<div id="modalCodeSnippet" class="modal hidden">
+    <div class="modal-card modal-lg">
+        <div class="modal-header">
+            <h3>Generate Request Code</h3>
+            <button class="modal-close" data-close-modal="modalCodeSnippet">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="code-modal-toolbar">
+                <select id="codeLangSelect" class="select-dark">
+                    <option value="curl">cURL</option>
+                    <option value="php_curl">PHP - cURL</option>
+                    <option value="php_guzzle">PHP - Guzzle</option>
+                    <option value="nodejs_fetch">Node.js - fetch</option>
+                    <option value="nodejs_axios">Node.js - Axios</option>
+                    <option value="python_requests">Python - requests</option>
+                    <option value="python_http">Python - http.client</option>
+                    <option value="dart_http">Dart - http</option>
+                    <option value="go_http">Go - net/http</option>
+                    <option value="ruby_http">Ruby - Net::HTTP</option>
+                    <option value="dotnet_httpclient">C# / .NET - HttpClient</option>
+                    <option value="java_httpclient">Java - HttpClient</option>
+                    <option value="js_fetch">JavaScript - Browser fetch</option>
+                </select>
+                <label class="code-resolve-toggle">
+                    <input id="codeResolveEnvChk" type="checkbox" checked>
+                    <span>Resolve &#123;&#123;env&#125;&#125; variables</span>
+                </label>
+                <button id="btnCopyCodeSnippet" type="button" class="btn btn-primary btn-sm">Copy Code</button>
+            </div>
+            <pre id="codeSnippetOutput" class="response-code code-snippet-pre"></pre>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close-modal="modalCodeSnippet">Close</button>
         </div>
     </div>
 </div>
