@@ -90,5 +90,23 @@ class Command(BaseCommand):
                         interactive=False,
                     )
 
+            if (
+                ("api_client", "0004_subscription_models") not in applied
+                and {
+                    "api_client_usersubscription",
+                    "api_client_subscriptionpayment",
+                }.issubset(existing_tables)
+            ):
+                self.stdout.write(
+                    "Detected existing subscription tables; marking 0004_subscription_models as applied."
+                )
+                call_command(
+                    "migrate",
+                    "api_client",
+                    "0004_subscription_models",
+                    fake=True,
+                    interactive=False,
+                )
+
         call_command("migrate", fake_initial=True, interactive=False)
         self.stdout.write(self.style.SUCCESS("Safe migration completed."))

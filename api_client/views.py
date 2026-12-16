@@ -33,6 +33,29 @@ from .permissions import (
     get_user_workspace_role,
     is_workspace_owner,
 )
+from .subscriptions import (
+    activate_subscription_plan,
+    create_razorpay_order,
+    get_subscription_status,
+    verify_razorpay_signature,
+)
+
+
+def _subscription_gate_response(user):
+    status = get_subscription_status(user, record_heartbeat=False)
+    if not status["has_access"]:
+        return JsonResponse(
+            {
+                "error": (
+                    "Free 1-hour daily limit reached. Upgrade to ₹5/day "
+                    "(until 23:59:59) or ₹100/month unlimited access."
+                ),
+                "subscription_required": True,
+                "subscription": status,
+            },
+            status=402,
+        )
+    return None
 
 User = get_user_model()
 
@@ -344,6 +367,7 @@ def api_workspace_state(request, workspace_id):
             "loose_requests": loose_requests,
             "members": _serialize_members(workspace),
             "history": history_items,
+            "subscription": get_subscription_status(request.user, record_heartbeat=False),
         }
     )
 
@@ -448,6 +472,9 @@ def api_collection_create(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_edit_workspace(request.user, workspace):
         return JsonResponse({"error": "Edit permission required."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
@@ -485,6 +512,9 @@ def api_import_collection(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_edit_workspace(request.user, workspace):
         return JsonResponse({"error": "Edit permission required to import."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
 
     payload = None
     uploaded = request.FILES.get("file")
@@ -552,6 +582,9 @@ def api_request_save(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_edit_workspace(request.user, workspace):
         return JsonResponse({"error": "Edit permission required."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
@@ -635,6 +668,9 @@ def api_environment_create(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_edit_workspace(request.user, workspace):
         return JsonResponse({"error": "Edit permission required."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
@@ -696,6 +732,9 @@ def api_environment_variables_save(request, workspace_id, env_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_edit_workspace(request.user, workspace):
         return JsonResponse({"error": "Edit permission required."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     # Strict workspace check: env must belong to this workspace
     env = get_object_or_404(Environment, id=env_id, workspace=workspace)
     data = _parse_json_body(request)
@@ -768,6 +807,9 @@ def api_execute_request(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_view_workspace(request.user, workspace):
         return JsonResponse({"error": "Access denied."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
@@ -800,6 +842,9 @@ def api_execute_prepare(request, workspace_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
     if not can_view_workspace(request.user, workspace):
         return JsonResponse({"error": "Access denied."}, status=403)
+    gate = _subscription_gate_response(request.user)
+    if gate is not None:
+        return gate
     data = _parse_json_body(request)
     if data is None:
         return JsonResponse({"error": "Invalid JSON body."}, status=400)
@@ -882,3 +927,75 @@ def api_history_detail(request, workspace_id, history_id):
             "created_at": h.created_at.isoformat(),
         }
     )
+
+
+# -------------------- Subscription API --------------------
+
+
+@login_required
+@require_GET
+def api_subscription_status(request):
+    status = get_subscription_status(request.user, record_heartbeat=False)
+    return JsonResponse({"subscription": status})
+
+
+@login_required
+@require_POST
+def api_subscription_heartbeat(request):
+    status = get_subscription_status(request.user, record_heartbeat=True)
+    return JsonResponse({"subscription": status})
+
+
+@login_required
+@require_POST
+def api_subscription_checkout(request):
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+    plan_type = (data.get("plan_type") or "").strip().lower()
+    payment_method = (data.get("payment_method") or "upi").strip().lower()
+    transaction_ref = (data.get("transaction_ref") or "").strip()
+
+    try:
+        sub_status = get_subscription_status(request.user, record_heartbeat=False)
+        if sub_status["razorpay_enabled"]:
+            order = create_razorpay_order(request.user, plan_type)
+            return JsonResponse(order)
+
+        updated = activate_subscription_plan(
+            user=request.user,
+            plan_type=plan_type,
+            payment_method=payment_method,
+            transaction_ref=transaction_ref,
+        )
+        return JsonResponse({"mode": "instant", "ok": True, "subscription": updated})
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except Exception as exc:
+        return JsonResponse({"error": f"Payment error: {exc}"}, status=400)
+
+
+@login_required
+@require_POST
+def api_subscription_verify(request):
+    data = _parse_json_body(request)
+    if data is None:
+        return JsonResponse({"error": "Invalid JSON body."}, status=400)
+    plan_type = (data.get("plan_type") or "").strip().lower()
+    order_id = data.get("razorpay_order_id") or ""
+    payment_id = data.get("razorpay_payment_id") or ""
+    signature = data.get("razorpay_signature") or ""
+
+    if not verify_razorpay_signature(order_id, payment_id, signature):
+        return JsonResponse({"error": "Payment signature verification failed."}, status=400)
+
+    try:
+        updated = activate_subscription_plan(
+            user=request.user,
+            plan_type=plan_type,
+            payment_method="razorpay",
+            transaction_ref=payment_id,
+        )
+        return JsonResponse({"ok": True, "subscription": updated})
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)

@@ -45,6 +45,8 @@
             </div>
 
             <div class="user-menu">
+                <button id="btnSubscription" type="button" class="btn btn-sm sub-pill sub-free"
+                    title="View usage timer &amp; subscription plans">Free: 60m</button>
                 <button id="btnInstallPwa" type="button" class="btn btn-secondary btn-sm" data-pwa-install
                     title="Install AGP as a desktop/mobile app">Install App</button>
                 <span class="version-pill" title="Current Build Version">v{{ APP_VERSION }}</span>
@@ -575,6 +577,73 @@
         </div>
         <div class="modal-footer">
             <button class="btn btn-ghost" data-close-modal="modalCodeSnippet">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Subscription & Plans -->
+<div id="modalSubscription" class="modal hidden">
+    <div class="modal-card modal-lg">
+        <div class="modal-header">
+            <h3>AGPostMAster Subscription &amp; Plans</h3>
+            <button class="modal-close" data-close-modal="modalSubscription">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div id="subStatusBanner" class="sub-status-banner"></div>
+
+            <div class="sub-plans-grid">
+                <div class="sub-plan-card">
+                    <div class="sub-plan-head">
+                        <h4>Daily Unlimited Pass</h4>
+                        <span class="sub-price">&#8377;5 <small>/ day</small></span>
+                    </div>
+                    <p class="muted-text">After your 1-hour free daily session, unlock unlimited requests &amp; saves for the rest of today until <strong>23:59:59 IST</strong>.</p>
+                    <button id="btnBuyDailyPlan" type="button" class="btn btn-secondary btn-full">Pay &#8377;5 (Valid Until 23:59:59)</button>
+                </div>
+
+                <div class="sub-plan-card sub-plan-featured">
+                    <span class="sub-rec-tag">Best Value</span>
+                    <div class="sub-plan-head">
+                        <h4>1 Month Unlimited Plan</h4>
+                        <span class="sub-price">&#8377;100 <small>/ month</small></span>
+                    </div>
+                    <p class="muted-text">Full unlimited access for <strong>30 days</strong> across all workspaces, collections, imports, and code generation.</p>
+                    <button id="btnBuyMonthlyPlan" type="button" class="btn btn-primary btn-full">Pay &#8377;100 (1 Month Unlimited)</button>
+                </div>
+            </div>
+
+            <div class="sub-pay-row">
+                <div>
+                    <label for="subPayMethod">Payment Method</label>
+                    <select id="subPayMethod" class="select-dark">
+                        <option value="upi">UPI (GPay / PhonePe / Paytm)</option>
+                        <option value="card">Debit / Credit Card</option>
+                        <option value="netbanking">NetBanking</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="subTxnRef">UPI / Transaction Ref (optional)</label>
+                    <input id="subTxnRef" type="text" class="text-input" placeholder="Auto-generated if left blank">
+                </div>
+            </div>
+            <div id="subFeedback" class="feedback-msg hidden"></div>
+
+            <h4 style="margin:16px 0 8px;">Recent Payments</h4>
+            <table class="data-table" id="subPaymentsTable">
+                <thead>
+                    <tr>
+                        <th>Plan</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Reference</th>
+                        <th>Valid Until</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close-modal="modalSubscription">Close</button>
         </div>
     </div>
 </div>

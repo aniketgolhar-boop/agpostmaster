@@ -6,6 +6,8 @@ from .models import (
     Environment,
     EnvironmentVariable,
     RequestHistory,
+    SubscriptionPayment,
+    UserSubscription,
     Workspace,
     WorkspaceMember,
 )
@@ -55,3 +57,17 @@ class RequestHistoryAdmin(admin.ModelAdmin):
     list_display = ("id", "method", "resolved_url", "status_code", "workspace", "executed_by", "created_at")
     list_filter = ("method", "status_code")
     search_fields = ("resolved_url", "workspace__name")
+
+
+@admin.register(UserSubscription)
+class UserSubscriptionAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "plan_type", "daily_seconds_used", "usage_date", "plan_expires_at")
+    list_filter = ("plan_type",)
+    search_fields = ("user__username",)
+
+
+@admin.register(SubscriptionPayment)
+class SubscriptionPaymentAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "plan_type", "amount_inr", "payment_method", "status", "valid_until", "created_at")
+    list_filter = ("plan_type", "status")
+    search_fields = ("user__username", "transaction_ref")

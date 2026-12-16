@@ -139,4 +139,25 @@ urlpatterns = [
         views.api_history_detail,
         name="api_history_detail",
     ),
+    # Subscription & Billing API
+    path(
+        "api/subscription/status/",
+        views.api_subscription_status,
+        name="api_subscription_status",
+    ),
+    path(
+        "api/subscription/heartbeat/",
+        views.api_subscription_heartbeat,
+        name="api_subscription_heartbeat",
+    ),
+    path(
+        "api/subscription/checkout/",
+        views.api_subscription_checkout,
+        name="api_subscription_checkout",
+    ),
+    path(
+        "api/subscription/verify/",
+        views.api_subscription_verify,
+        name="api_subscription_verify",
+    ),
 ]

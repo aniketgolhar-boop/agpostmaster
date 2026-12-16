@@ -276,3 +276,70 @@ class RequestHistory(models.Model):
 
     def __str__(self):
         return f"{self.method} {self.resolved_url} ({self.status_code})"
+
+
+class UserSubscription(models.Model):
+    """Per-user subscription state with 1-hour daily free trial, ₹5/day pass, and ₹100/month plan."""
+
+    PLAN_FREE = "free"
+    PLAN_DAILY = "daily"
+    PLAN_MONTHLY = "monthly"
+    PLAN_CHOICES = [
+        (PLAN_FREE, "Free (1 Hr/Day)"),
+        (PLAN_DAILY, "Daily Pass (5 INR)"),
+        (PLAN_MONTHLY, "Monthly Plan (100 INR)"),
+    ]
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="subscription",
+    )
+    plan_type = models.CharField(
+        max_length=20, choices=PLAN_CHOICES, default=PLAN_FREE
+    )
+    plan_expires_at = models.DateTimeField(null=True, blank=True)
+    usage_date = models.DateField(null=True, blank=True)
+    daily_seconds_used = models.PositiveIntegerField(default=0)
+    last_heartbeat_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user.username} ({self.plan_type})"
+
+
+class SubscriptionPayment(models.Model):
+    """Payment ledger for Daily (5 INR) and Monthly (100 INR) subscription purchases."""
+
+    STATUS_PAID = "paid"
+    STATUS_PENDING = "pending"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_PAID, "Paid"),
+        (STATUS_PENDING, "Pending"),
+        (STATUS_FAILED, "Failed"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="subscription_payments",
+    )
+    plan_type = models.CharField(
+        max_length=20, choices=UserSubscription.PLAN_CHOICES
+    )
+    amount_inr = models.PositiveIntegerField()
+    payment_method = models.CharField(max_length=30, default="upi")
+    transaction_ref = models.CharField(max_length=120, blank=True, default="")
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default=STATUS_PAID
+    )
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.user.username} - {self.plan_type} ({self.amount_inr} INR)"

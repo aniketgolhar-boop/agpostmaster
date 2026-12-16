@@ -68,7 +68,7 @@ CSRF_TRUSTED_ORIGINS = sorted(set(CSRF_TRUSTED_ORIGINS))
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 
-APP_BASE_VERSION = "1.6.0"
+APP_BASE_VERSION = "1.7.0"
 _git_sha = os.environ.get("RENDER_GIT_COMMIT", "").strip()[:8]
 APP_VERSION = os.environ.get("APP_VERSION") or (
     f"{APP_BASE_VERSION}-{_git_sha}" if _git_sha else APP_BASE_VERSION
@@ -193,3 +193,4 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"
 LOGOUT_REDIRECT_URL = "login"
+

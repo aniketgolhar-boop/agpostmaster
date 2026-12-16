@@ -13,6 +13,7 @@
         searchQuery: "",
         openTabs: [],
         activeTabKey: null,
+        subscription: null,
         currentRequest: defaultRequest(),
         lastResponse: null,
         respViewMode: "pretty",
@@ -49,6 +50,12 @@
         const res = await fetch(url, Object.assign({}, options, { headers }));
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
+            if (res.status === 402 && data.subscription_required) {
+                if (data.subscription) {
+                    updateSubscriptionUi(data.subscription);
+                }
+                openSubscriptionModal(data.error);
+            }
             throw new Error(data.error || `Request failed (${res.status})`);
         }
         return data;
@@ -158,13 +165,21 @@
         renderCollectionDropdown();
         updateUrlPreview();
 
-        // Load starter request on initial boot if nothing loaded yet
+        if (data.subscription) {
+            updateSubscriptionUi(data.subscription);
+            startSubscriptionTimers();
+        }
+
+        // Restore previously open inline tabs on initial page load
         if (!state.currentRequest._initialized) {
-            const firstReq = findFirstRequest(data.collections || []);
-            if (firstReq) {
-                openRequestTab(firstReq);
-            } else {
-                openRequestTab(defaultRequest());
+            const restored = restoreTabsFromStorage(data);
+            if (!restored) {
+                const firstReq = findFirstRequest(data.collections || []);
+                if (firstReq) {
+                    openRequestTab(firstReq);
+                } else {
+                    openRequestTab(defaultRequest());
+                }
             }
         } else {
             renderOpenTabsBar();
@@ -491,6 +506,100 @@
         }
     }
 
+    function getTabsStorageKey() {
+        return `agpm_tabs_ws_${state.workspaceId}`;
+    }
+
+    function compactTabResponse(resp) {
+        if (!resp || typeof resp !== "object") return null;
+        const body = String(resp.response_body || "");
+        if (body.length > 60000) {
+            return Object.assign({}, resp, {
+                response_body: body.slice(0, 60000),
+                pretty_body: String(resp.pretty_body || "").slice(0, 60000),
+            });
+        }
+        return resp;
+    }
+
+    function saveTabsToStorage() {
+        try {
+            const payload = {
+                activeTabKey: state.activeTabKey,
+                tabs: state.openTabs.map((t) => ({
+                    tabKey: t.tabKey,
+                    dirty: Boolean(t.dirty),
+                    request: t.request,
+                    response: compactTabResponse(t.response),
+                })),
+            };
+            localStorage.setItem(getTabsStorageKey(), JSON.stringify(payload));
+        } catch {
+            // Ignore quota errors cleanly
+        }
+    }
+
+    function indexAllRequests(data) {
+        const map = {};
+        function walkCols(cols) {
+            for (const c of cols || []) {
+                for (const r of c.requests || []) {
+                    map[r.id] = r;
+                }
+                walkCols(c.subfolders || []);
+            }
+        }
+        walkCols(data.collections || []);
+        for (const r of data.loose_requests || []) {
+            map[r.id] = r;
+        }
+        return map;
+    }
+
+    function restoreTabsFromStorage(data) {
+        try {
+            const raw = localStorage.getItem(getTabsStorageKey());
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !Array.isArray(parsed.tabs) || parsed.tabs.length === 0) {
+                return false;
+            }
+            const reqMap = indexAllRequests(data);
+            const restoredTabs = [];
+            for (const savedTab of parsed.tabs) {
+                if (!savedTab || !savedTab.request) continue;
+                const reqId = savedTab.request.id;
+                let reqObj = savedTab.request;
+                let respObj = savedTab.response || null;
+                if (reqId) {
+                    if (!reqMap[reqId]) continue; // Request was deleted on server
+                    if (!savedTab.dirty) {
+                        reqObj = JSON.parse(JSON.stringify(reqMap[reqId]));
+                        if (!respObj && reqObj.last_response && (reqObj.last_response.status_code != null || reqObj.last_response.response_body)) {
+                            respObj = JSON.parse(JSON.stringify(reqObj.last_response));
+                        }
+                    }
+                }
+                restoredTabs.push({
+                    tabKey: savedTab.tabKey || makeTabKey(reqObj),
+                    request: reqObj,
+                    response: respObj,
+                    dirty: Boolean(savedTab.dirty),
+                });
+            }
+            if (restoredTabs.length === 0) return false;
+
+            state.openTabs = restoredTabs;
+            const matchActive = restoredTabs.find((t) => t.tabKey === parsed.activeTabKey);
+            const target = matchActive || restoredTabs[0];
+            state.activeTabKey = target.tabKey;
+            applyTabToEditor(target);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
     function makeTabKey(req) {
         if (req && req.id) return `req_${req.id}`;
         return `new_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -509,6 +618,7 @@
             _initialized: true,
         });
         tab.response = state.lastResponse ? JSON.parse(JSON.stringify(state.lastResponse)) : null;
+        saveTabsToStorage();
     }
 
     function markActiveTabDirty() {
@@ -517,6 +627,7 @@
         tab.dirty = true;
         tab.request.name = document.getElementById("reqName").value.trim() || "Untitled Request";
         tab.request.method = document.getElementById("reqMethod").value;
+        syncActiveTabFromEditor();
         renderOpenTabsBar();
     }
 
@@ -555,6 +666,7 @@
         }
         loadRequestIntoEditor(reqCopy);
         renderOpenTabsBar();
+        saveTabsToStorage();
     }
 
     function openRequestTab(req, options = {}) {
@@ -609,6 +721,7 @@
             applyTabToEditor(nextTab);
         } else {
             renderOpenTabsBar();
+            saveTabsToStorage();
         }
     }
 
@@ -1049,6 +1162,7 @@
             const activeTab = getActiveTab();
             if (activeTab) {
                 activeTab.response = JSON.parse(JSON.stringify(res));
+                saveTabsToStorage();
             }
             // Refresh history silently
             const refreshed = await api(`/api/workspaces/${state.workspaceId}/state/`);
@@ -1089,6 +1203,7 @@
                 activeTab.dirty = false;
                 state.activeTabKey = newKey;
                 renderOpenTabsBar();
+                saveTabsToStorage();
             }
             if (res.request.collection_id) {
                 state.expandedFolders.add(res.request.collection_id);
@@ -1757,6 +1872,26 @@
             });
         }
 
+        // Subscription modal & purchase actions
+        const subBtn = document.getElementById("btnSubscription");
+        if (subBtn) {
+            subBtn.addEventListener("click", () => openSubscriptionModal());
+        }
+        const btnBuyDaily = document.getElementById("btnBuyDailyPlan");
+        if (btnBuyDaily) {
+            btnBuyDaily.addEventListener("click", () => purchaseSubscriptionPlan("daily"));
+        }
+        const btnBuyMonthly = document.getElementById("btnBuyMonthlyPlan");
+        if (btnBuyMonthly) {
+            btnBuyMonthly.addEventListener("click", () => purchaseSubscriptionPlan("monthly"));
+        }
+
+        // Persist active tab edits right before page refresh/close
+        window.addEventListener("beforeunload", () => {
+            syncActiveTabFromEditor();
+            saveTabsToStorage();
+        });
+
         // Ctrl+Enter / Cmd+Enter to send
         document.getElementById("reqUrl").addEventListener("keydown", (e) => {
             if (e.key === "Enter") {
@@ -1764,6 +1899,218 @@
                 sendCurrentRequest();
             }
         });
+    }
+
+    function formatDurationMMSS(totalSec) {
+        const s = Math.max(0, Math.floor(totalSec || 0));
+        const mins = Math.floor(s / 60);
+        const secs = s % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+
+    function updateSubscriptionUi(sub) {
+        if (!sub) return;
+        state.subscription = sub;
+        const pill = document.getElementById("btnSubscription");
+        if (pill) {
+            pill.classList.remove("sub-free", "sub-warn", "sub-expired", "sub-paid");
+            if (sub.is_paid) {
+                pill.classList.add("sub-paid");
+                pill.textContent =
+                    sub.plan_type === "daily"
+                        ? "₹5 Day Pass • Until 23:59"
+                        : "₹100 Pro • Unlimited";
+            } else {
+                const rem = sub.remaining_seconds ?? 0;
+                if (rem <= 0) {
+                    pill.classList.add("sub-expired");
+                    pill.textContent = "Free 1Hr Ended • Pay ₹5";
+                } else if (rem <= 600) {
+                    pill.classList.add("sub-warn");
+                    pill.textContent = `Free: ${formatDurationMMSS(rem)} left`;
+                } else {
+                    pill.classList.add("sub-free");
+                    pill.textContent = `Free: ${formatDurationMMSS(rem)}`;
+                }
+            }
+        }
+
+        const banner = document.getElementById("subStatusBanner");
+        if (banner) {
+            banner.classList.toggle("is-locked", !sub.has_access);
+            if (sub.is_paid) {
+                const label = sub.plan_type === "daily" ? "Daily Pass (₹5)" : "1 Month Unlimited Plan (₹100)";
+                banner.innerHTML = `<strong>Active Plan:</strong> ${escapeHtml(label)} &bull; Valid until <strong>${escapeHtml(sub.plan_expires_display || "-")}</strong>`;
+            } else {
+                const usedMin = Math.floor((sub.daily_seconds_used || 0) / 60);
+                const remStr = formatDurationMMSS(sub.remaining_seconds || 0);
+                if (sub.has_access) {
+                    banner.innerHTML = `<strong>Free Daily Tier:</strong> ${usedMin} / 60 min used today &bull; <strong>${remStr}</strong> remaining before ₹5/day or ₹100/month upgrade is required.`;
+                } else {
+                    banner.innerHTML = `<strong>1-Hour Daily Free Limit Reached!</strong> Pay <strong>₹5</strong> for unlimited access today until <strong>23:59:59 IST</strong>, or choose the <strong>₹100 / 1 Month Unlimited Plan</strong>.`;
+                }
+            }
+        }
+
+        const tbody = document.querySelector("#subPaymentsTable tbody");
+        if (tbody) {
+            tbody.innerHTML = "";
+            const rows = sub.payments || [];
+            if (rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="muted-text">No payments yet.</td></tr>`;
+            } else {
+                for (const p of rows) {
+                    const tr = document.createElement("tr");
+                    const label = p.plan_type === "daily" ? "Daily Pass" : "Monthly Plan";
+                    tr.innerHTML = `
+                        <td>${escapeHtml(label)}</td>
+                        <td><strong>&#8377;${escapeHtml(p.amount_inr)}</strong></td>
+                        <td>${escapeHtml(String(p.payment_method || "").toUpperCase())}</td>
+                        <td><code>${escapeHtml(p.transaction_ref || "-")}</code></td>
+                        <td>${escapeHtml(p.valid_until || "-")}</td>
+                    `;
+                    tbody.appendChild(tr);
+                }
+            }
+        }
+    }
+
+    function openSubscriptionModal(noticeMsg = "") {
+        if (state.subscription) {
+            updateSubscriptionUi(state.subscription);
+        }
+        const fb = document.getElementById("subFeedback");
+        if (fb) {
+            if (noticeMsg) {
+                fb.textContent = noticeMsg;
+                fb.classList.add("is-error");
+                fb.classList.remove("hidden");
+            } else {
+                fb.classList.add("hidden");
+            }
+        }
+        openModal("modalSubscription");
+    }
+
+    async function syncSubscriptionHeartbeat() {
+        try {
+            const res = await api("/api/subscription/heartbeat/", { method: "POST" });
+            if (res.subscription) {
+                const wasLocked = state.subscription && !state.subscription.has_access;
+                updateSubscriptionUi(res.subscription);
+                if (!res.subscription.has_access && !wasLocked) {
+                    openSubscriptionModal(
+                        "Your 1-hour free daily session has ended. Choose ₹5/day or ₹100/month to continue."
+                    );
+                }
+            }
+        } catch {
+            // Ignore transient network failures
+        }
+    }
+
+    function startSubscriptionTimers() {
+        if (startSubscriptionTimers._started) return;
+        startSubscriptionTimers._started = true;
+
+        // 1-second local countdown tick while active & visible
+        setInterval(() => {
+            if (document.hidden || !state.subscription || state.subscription.is_paid) return;
+            if (state.subscription.remaining_seconds > 0) {
+                state.subscription.remaining_seconds -= 1;
+                state.subscription.daily_seconds_used += 1;
+                updateSubscriptionUi(state.subscription);
+                if (state.subscription.remaining_seconds === 0) {
+                    syncSubscriptionHeartbeat();
+                }
+            }
+        }, 1000);
+
+        // 30-second server heartbeat to persist active usage time
+        setInterval(() => {
+            if (document.hidden) return;
+            if (state.subscription && state.subscription.is_paid) return;
+            syncSubscriptionHeartbeat();
+        }, 30000);
+    }
+
+    function loadRazorpayCheckoutScript() {
+        if (window.Razorpay) return Promise.resolve();
+        return new Promise((resolve, reject) => {
+            const s = document.createElement("script");
+            s.src = "https://checkout.razorpay.com/v1/checkout.js";
+            s.onload = resolve;
+            s.onerror = () => reject(new Error("Failed to load Razorpay Checkout"));
+            document.head.appendChild(s);
+        });
+    }
+
+    async function purchaseSubscriptionPlan(planType) {
+        const fb = document.getElementById("subFeedback");
+        const payMethod = document.getElementById("subPayMethod")?.value || "upi";
+        const txnRef = document.getElementById("subTxnRef")?.value.trim() || "";
+        if (fb) fb.classList.add("hidden");
+
+        try {
+            const res = await api("/api/subscription/checkout/", {
+                method: "POST",
+                body: JSON.stringify({
+                    plan_type: planType,
+                    payment_method: payMethod,
+                    transaction_ref: txnRef,
+                }),
+            });
+
+            if (res.mode === "razorpay") {
+                await loadRazorpayCheckoutScript();
+                const rzp = new window.Razorpay({
+                    key: res.key_id,
+                    amount: res.amount_paise,
+                    currency: res.currency || "INR",
+                    name: "AGPostMAster",
+                    description:
+                        planType === "daily"
+                            ? "Daily Unlimited Pass (Valid until 23:59:59 IST)"
+                            : "1 Month Unlimited Plan",
+                    order_id: res.order_id,
+                    handler: async function (response) {
+                        const verified = await api("/api/subscription/verify/", {
+                            method: "POST",
+                            body: JSON.stringify({
+                                plan_type: planType,
+                                razorpay_order_id: response.razorpay_order_id,
+                                razorpay_payment_id: response.razorpay_payment_id,
+                                razorpay_signature: response.razorpay_signature,
+                            }),
+                        });
+                        updateSubscriptionUi(verified.subscription);
+                        showToast("Subscription activated!");
+                        closeModal("modalSubscription");
+                    },
+                });
+                rzp.open();
+                return;
+            }
+
+            if (res.subscription) {
+                updateSubscriptionUi(res.subscription);
+            }
+            if (fb) {
+                fb.textContent =
+                    planType === "daily"
+                        ? "₹5 Daily Pass activated! Unlimited access until today 23:59:59 IST."
+                        : "₹100 Monthly Plan activated! Unlimited access for 30 days.";
+                fb.classList.remove("is-error", "hidden");
+            }
+            showToast("Plan activated successfully!");
+        } catch (err) {
+            if (fb) {
+                fb.textContent = err.message;
+                fb.classList.add("is-error");
+                fb.classList.remove("hidden");
+            }
+            showToast(err.message, true);
+        }
     }
 
     function openExportModal(col) {
