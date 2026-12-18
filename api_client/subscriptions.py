@@ -6,8 +6,14 @@ import hashlib
 import hmac
 import json
 import os
+import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
+
+try:
+    import requests as requests_lib
+except ImportError:
+    requests_lib = None
 
 from django.conf import settings
 from django.db import transaction
@@ -237,27 +243,50 @@ def create_razorpay_order(user, plan_type):
 
     amount_inr, valid_from, valid_until = compute_plan_pricing_and_expiry(plan_type)
 
-    payload = json.dumps(
-        {
-            "amount": amount_inr * 100,
-            "currency": "INR",
-            "receipt": f"agpm_{user.id}_{plan_type}_{int(timezone.now().timestamp())}",
-            "notes": {"user_id": str(user.id), "plan_type": plan_type},
-        }
-    ).encode("utf-8")
+    order_payload = {
+        "amount": amount_inr * 100,
+        "currency": "INR",
+        "receipt": f"agpm_{user.id}_{plan_type}_{int(timezone.now().timestamp())}"[:40],
+        "notes": {"user_id": str(user.id), "plan_type": plan_type},
+    }
 
-    auth_token = base64.b64encode(f"{key_id}:{key_secret}".encode("utf-8")).decode("ascii")
-    req = urllib.request.Request(
-        "https://api.razorpay.com/v1/orders",
-        data=payload,
-        headers={
-            "Authorization": f"Basic {auth_token}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        order_data = json.loads(resp.read().decode("utf-8"))
+    if requests_lib is not None:
+        resp = requests_lib.post(
+            "https://api.razorpay.com/v1/orders",
+            json=order_payload,
+            auth=(key_id, key_secret),
+            timeout=15,
+        )
+        if not resp.ok:
+            try:
+                err_json = resp.json()
+                desc = (err_json.get("error") or {}).get("description") or resp.text
+            except Exception:
+                desc = resp.text
+            raise ValueError(f"Razorpay order creation failed ({resp.status_code}): {desc}")
+        order_data = resp.json()
+    else:
+        auth_token = base64.b64encode(f"{key_id}:{key_secret}".encode("utf-8")).decode("ascii")
+        req = urllib.request.Request(
+            "https://api.razorpay.com/v1/orders",
+            data=json.dumps(order_payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Basic {auth_token}",
+                "Content-Type": "application/json",
+                "User-Agent": "AGPostMAster/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                order_data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
+            try:
+                desc = (json.loads(err_body).get("error") or {}).get("description") or err_body
+            except Exception:
+                desc = err_body
+            raise ValueError(f"Razorpay order creation failed ({exc.code}): {desc}")
 
     order_id = order_data["id"]
     SubscriptionPayment.objects.create(

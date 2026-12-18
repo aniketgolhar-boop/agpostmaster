@@ -88,8 +88,10 @@ CSRF_TRUSTED_ORIGINS = sorted(set(CSRF_TRUSTED_ORIGINS))
 # Trust Render / reverse-proxy HTTPS headers so Origin checks match https://
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
+# Allow Razorpay Checkout 3DS / NetBanking / UPI popups to communicate with parent window
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin-allow-popups"
 
-APP_BASE_VERSION = "1.9.0"
+APP_BASE_VERSION = "1.9.1"
 _git_sha = os.environ.get("RENDER_GIT_COMMIT", "").strip()[:8]
 APP_VERSION = os.environ.get("APP_VERSION") or (
     f"{APP_BASE_VERSION}-{_git_sha}" if _git_sha else APP_BASE_VERSION

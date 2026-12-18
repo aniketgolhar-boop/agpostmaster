@@ -2147,6 +2147,17 @@
                         ? "Daily Unlimited Pass (Valid until 23:59:59 IST)"
                         : "1 Month Unlimited Plan",
                 order_id: res.order_id,
+                prefill: {
+                    name: BOOT.username || "",
+                    email: BOOT.userEmail || "",
+                },
+                theme: {
+                    color: "#7c3aed",
+                },
+                retry: {
+                    enabled: true,
+                    max_count: 3,
+                },
                 handler: async function (response) {
                     try {
                         const verified = await api("/api/subscription/verify/", {
@@ -2171,13 +2182,18 @@
                 },
             });
             rzp.on("payment.failed", function (resp) {
-                const reason = resp?.error?.description || "Payment failed or cancelled.";
+                const errObj = resp?.error || {};
+                const parts = [errObj.description || "Payment failed or cancelled."];
+                if (errObj.reason) parts.push(`Reason: ${errObj.reason}`);
+                if (errObj.step) parts.push(`Step: ${errObj.step}`);
+                if (errObj.code) parts.push(`Code: ${errObj.code}`);
+                const reason = parts.join(" | ");
                 if (fb) {
                     fb.textContent = reason;
                     fb.classList.add("is-error");
                     fb.classList.remove("hidden");
                 }
-                showToast(reason, true);
+                showToast(errObj.description || "Payment failed", true);
             });
             rzp.open();
         } catch (err) {

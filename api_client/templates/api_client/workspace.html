@@ -678,6 +678,8 @@
     window.POSTCLONE_BOOT = {
         workspaceId: {{ workspace.id }},
         workspaceName: "{{ workspace.name|escapejs }}",
+        username: "{{ request.user.username|escapejs }}",
+        userEmail: "{{ request.user.email|default:''|escapejs }}",
         role: "{{ role|escapejs }}",
         canEdit: {{ can_edit|yesno:"true,false" }},
         isOwner: {{ is_owner|yesno:"true,false" }},
