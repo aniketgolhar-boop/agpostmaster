@@ -568,8 +568,10 @@ def api_collection_export(request, workspace_id, collection_id):
 @require_POST
 def api_collection_delete(request, workspace_id, collection_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
-    if not can_edit_workspace(request.user, workspace):
-        return JsonResponse({"error": "Edit permission required."}, status=403)
+    if not is_workspace_owner(request.user, workspace):
+        return JsonResponse(
+            {"error": "Only the workspace owner can delete collections."}, status=403
+        )
     col = get_object_or_404(Collection, id=collection_id, workspace=workspace)
     col.delete()
     return JsonResponse({"ok": True})
@@ -651,8 +653,10 @@ def api_request_save(request, workspace_id):
 @require_POST
 def api_request_delete(request, workspace_id, request_id):
     workspace = get_object_or_404(Workspace, id=workspace_id)
-    if not can_edit_workspace(request.user, workspace):
-        return JsonResponse({"error": "Edit permission required."}, status=403)
+    if not is_workspace_owner(request.user, workspace):
+        return JsonResponse(
+            {"error": "Only the workspace owner can delete requests."}, status=403
+        )
     api_req = get_object_or_404(ApiRequest, id=request_id, workspace=workspace)
     api_req.delete()
     return JsonResponse({"ok": True})

@@ -635,6 +635,23 @@
     </div>
 </div>
 
+<!-- Modal: Confirm Delete -->
+<div id="modalConfirmDelete" class="modal hidden">
+    <div class="modal-card">
+        <div class="modal-header">
+            <h3 id="confirmDeleteTitle">Confirm Delete</h3>
+            <button class="modal-close" data-close-modal="modalConfirmDelete">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p id="confirmDeleteMessage" style="margin:0;line-height:1.5;"></p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-ghost" data-close-modal="modalConfirmDelete">Cancel</button>
+            <button id="btnConfirmDelete" type="button" class="btn btn-danger">Delete</button>
+        </div>
+    </div>
+</div>
+
 <!-- Modal: Create Environment -->
 <div id="modalCreateEnv" class="modal hidden">
     <div class="modal-card">

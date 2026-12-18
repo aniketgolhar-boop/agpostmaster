@@ -284,13 +284,17 @@
                 &#128193; ${escapeHtml(col.name)}
                 <span class="folder-count">(${totalReqs})</span>
             </span>
-            <span class="col-header-actions">
-                ${state.canEdit ? `<button class="icon-btn icon-btn-add" title="Add Request in this Collection">+</button>` : ""}
-                <button class="icon-btn icon-btn-export" title="Export Collection JSON">&#8681;</button>
-                ${state.canEdit ? `<button class="icon-btn icon-btn-del" title="Delete Collection">&times;</button>` : ""}
-            </span>
+            <div class="col-menu-wrap">
+                <button type="button" class="col-menu-trigger" title="Collection Actions" aria-label="Collection Actions">&#8942;</button>
+                <div class="col-dropdown-menu hidden">
+                    ${state.canEdit ? `<button type="button" class="col-menu-item act-add-req">+ New Request</button>` : ""}
+                    <button type="button" class="col-menu-item act-export-col">&#8681; Export JSON</button>
+                    ${state.isOwner ? `<button type="button" class="col-menu-item is-danger act-del-col">&times; Delete Collection</button>` : ""}
+                </div>
+            </div>
         `;
         header.addEventListener("click", () => {
+            closeAllCollectionMenus();
             if (state.expandedFolders.has(col.id)) {
                 state.expandedFolders.delete(col.id);
             } else {
@@ -298,13 +302,31 @@
             }
             renderCollections();
         });
-        header.querySelector(".icon-btn-export").addEventListener("click", (e) => {
+
+        const menuWrap = header.querySelector(".col-menu-wrap");
+        const menuTrigger = header.querySelector(".col-menu-trigger");
+        const menuDropdown = header.querySelector(".col-dropdown-menu");
+
+        menuTrigger.addEventListener("click", (e) => {
             e.stopPropagation();
+            const wasHidden = menuDropdown.classList.contains("hidden");
+            closeAllCollectionMenus();
+            if (wasHidden) {
+                menuDropdown.classList.remove("hidden");
+            }
+        });
+        menuWrap.addEventListener("click", (e) => e.stopPropagation());
+
+        menuDropdown.querySelector(".act-export-col").addEventListener("click", (e) => {
+            e.stopPropagation();
+            closeAllCollectionMenus();
             openExportModal(col);
         });
+
         if (state.canEdit) {
-            header.querySelector(".icon-btn-add").addEventListener("click", (e) => {
+            menuDropdown.querySelector(".act-add-req").addEventListener("click", (e) => {
                 e.stopPropagation();
+                closeAllCollectionMenus();
                 state.expandedFolders.add(col.id);
                 const fresh = defaultRequest();
                 fresh.collection_id = col.id;
@@ -312,14 +334,24 @@
                 renderCollections();
                 document.getElementById("reqName").focus();
             });
-            header.querySelector(".icon-btn-del").addEventListener("click", async (e) => {
+        }
+
+        if (state.isOwner) {
+            menuDropdown.querySelector(".act-del-col").addEventListener("click", (e) => {
                 e.stopPropagation();
-                if (!confirm(`Delete folder "${col.name}" and all nested requests?`)) return;
-                await api(`/api/workspaces/${state.workspaceId}/collections/${col.id}/delete/`, {
-                    method: "POST",
+                closeAllCollectionMenus();
+                openDeleteConfirm({
+                    title: "Delete Collection",
+                    message: `Are you sure you want to delete collection "${col.name}" and all nested folders/requests? This cannot be undone.`,
+                    onConfirm: async () => {
+                        await api(
+                            `/api/workspaces/${state.workspaceId}/collections/${col.id}/delete/`,
+                            { method: "POST" }
+                        );
+                        await loadWorkspaceState();
+                        showToast("Collection deleted");
+                    },
                 });
-                await loadWorkspaceState();
-                showToast("Collection deleted");
             });
         }
         block.appendChild(header);
@@ -382,22 +414,28 @@
         item.innerHTML = `
             <span class="method-badge badge-${escapeHtml(req.method)}">${escapeHtml(req.method)}</span>
             <span class="request-item-name">${escapeHtml(req.name)}</span>
-            ${state.canEdit ? `<button class="icon-btn" title="Delete Request">&times;</button>` : ""}
+            ${state.isOwner ? `<button class="icon-btn" title="Delete Request">&times;</button>` : ""}
         `;
         item.addEventListener("click", () => openRequestTab(req));
-        if (state.canEdit) {
-            item.querySelector(".icon-btn").addEventListener("click", async (e) => {
+        if (state.isOwner) {
+            item.querySelector(".icon-btn").addEventListener("click", (e) => {
                 e.stopPropagation();
-                if (!confirm(`Delete "${req.name}"?`)) return;
-                await api(`/api/workspaces/${state.workspaceId}/requests/${req.id}/delete/`, {
-                    method: "POST",
+                openDeleteConfirm({
+                    title: "Delete Request",
+                    message: `Are you sure you want to delete request "${req.name}"? This cannot be undone.`,
+                    onConfirm: async () => {
+                        await api(
+                            `/api/workspaces/${state.workspaceId}/requests/${req.id}/delete/`,
+                            { method: "POST" }
+                        );
+                        const openTab = state.openTabs.find((t) => t.request.id === req.id);
+                        if (openTab) {
+                            closeTab(openTab.tabKey);
+                        }
+                        await loadWorkspaceState();
+                        showToast("Request deleted");
+                    },
                 });
-                const openTab = state.openTabs.find((t) => t.request.id === req.id);
-                if (openTab) {
-                    closeTab(openTab.tabKey);
-                }
-                await loadWorkspaceState();
-                showToast("Request deleted");
             });
         }
         return item;
@@ -1886,6 +1924,32 @@
             btnBuyMonthly.addEventListener("click", () => purchaseSubscriptionPlan("monthly"));
         }
 
+        // Close open 3-dot collection menus on outside click or Escape
+        document.addEventListener("click", () => closeAllCollectionMenus());
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") closeAllCollectionMenus();
+        });
+
+        // Confirmation popup for owner-only deletes
+        const btnConfirmDelete = document.getElementById("btnConfirmDelete");
+        if (btnConfirmDelete) {
+            btnConfirmDelete.addEventListener("click", async () => {
+                if (typeof state._pendingDeleteFn !== "function") return;
+                btnConfirmDelete.disabled = true;
+                btnConfirmDelete.textContent = "Deleting...";
+                try {
+                    await state._pendingDeleteFn();
+                    closeModal("modalConfirmDelete");
+                } catch (err) {
+                    showToast(err.message, true);
+                } finally {
+                    btnConfirmDelete.disabled = false;
+                    btnConfirmDelete.textContent = "Delete";
+                    state._pendingDeleteFn = null;
+                }
+            });
+        }
+
         // Persist active tab edits right before page refresh/close
         window.addEventListener("beforeunload", () => {
             syncActiveTabFromEditor();
@@ -1899,6 +1963,19 @@
                 sendCurrentRequest();
             }
         });
+    }
+
+    function closeAllCollectionMenus() {
+        document.querySelectorAll(".col-dropdown-menu").forEach((m) => {
+            m.classList.add("hidden");
+        });
+    }
+
+    function openDeleteConfirm({ title, message, onConfirm }) {
+        document.getElementById("confirmDeleteTitle").textContent = title || "Confirm Delete";
+        document.getElementById("confirmDeleteMessage").textContent = message || "Are you sure?";
+        state._pendingDeleteFn = onConfirm;
+        openModal("modalConfirmDelete");
     }
 
     function formatDurationMMSS(totalSec) {
